@@ -17,7 +17,13 @@ import { Switch } from '@/components/ui/switch';
 import { format } from 'date-fns';
 import { Printer, Plus, Trash2, Save, FileText, Loader2, Search, Eye, Edit, FolderOpen, Package, IndianRupee } from 'lucide-react';
 import { toast } from 'sonner';
-import { getVendorReceiptPayableBreakdown } from '@/utils/vendorReceiptTotals';
+import {
+    getVendorReceiptCommission,
+    getVendorReceiptDeductionRows,
+    getVendorReceiptFinalTotal,
+    getVendorReceiptPayableBreakdown,
+} from '@/utils/vendorReceiptTotals';
+import { parseAmount, round2, sumMoney } from '@/utils/money';
 
 interface VendorReceiptDialogProps {
     open: boolean;
@@ -168,7 +174,8 @@ export function VendorReceiptDialog({ open, onOpenChange }: VendorReceiptDialogP
                 }
 
                 if (field === 'rate' || field === 'netWeight' || field === 'productId') {
-                    updatedItem.amount = (updatedItem.netWeight || 0) * (updatedItem.rate || 0);
+                    // Round to paise so the stored amount never drifts
+                    updatedItem.amount = round2(Math.max(0, updatedItem.netWeight || 0) * Math.max(0, updatedItem.rate || 0));
                 }
                 return updatedItem;
             }
@@ -176,9 +183,16 @@ export function VendorReceiptDialog({ open, onOpenChange }: VendorReceiptDialogP
         }));
     };
 
-    const firstTotal = items.reduce((sum, item) => sum + (item.amount || 0), 0);
-    const commission = (firstTotal * commissionPercent) / 100;
-    const finalTotal = firstTotal - cooli - rent - padi - loadingCharge - commission;
+    const firstTotal = sumMoney(items.map(item => item.amount));
+    const commission = getVendorReceiptCommission({ commissionPercent, firstTotal });
+    const finalTotal = getVendorReceiptFinalTotal({
+        firstTotal,
+        cooli,
+        rent,
+        padi,
+        loadingCharge,
+        commissionPercent,
+    });
     const payableBreakdown = getVendorReceiptPayableBreakdown({
         previousBalance: selectedVendorReceiptBalance,
         currentReceiptAmount: finalTotal,
@@ -208,8 +222,23 @@ export function VendorReceiptDialog({ open, onOpenChange }: VendorReceiptDialogP
             selectedVendorReceiptBalance
         };
 
+        const toNumber = (v: unknown): number => {
+            const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+            return Number.isFinite(n) ? n : 0;
+        };
+        const printFirstTotal = toNumber(d.firstTotal ?? d.first_total);
+        const printCommissionPercent = toNumber(d.commissionPercent ?? d.commission_percent);
         const printFinalTotal = Number(d.finalTotal ?? d.final_total ?? finalTotal);
         const printAmountReceived = Number(d.amountReceived ?? d.amount_received ?? amountReceived);
+        // Only show deductions that were actually entered (non-zero)
+        const printDeductions = getVendorReceiptDeductionRows({
+            cooli: d.cooli,
+            rent: d.rent,
+            padi: d.padi,
+            loadingCharge: d.loadingCharge ?? d.loading_charge,
+            commissionPercent: printCommissionPercent,
+            firstTotal: printFirstTotal,
+        });
         const printVendorId = d.vendor_id || selectedVendor;
         const printVendor = vendors.find(v => v.id === printVendorId);
         const printIncludePreviousBalance = typeof d.includePreviousBalance === 'boolean' ? d.includePreviousBalance : true;
@@ -278,11 +307,11 @@ export function VendorReceiptDialog({ open, onOpenChange }: VendorReceiptDialogP
               ${(d.items || []).map((item: any) => `
                 <tr>
                   <td>${item.itemName || item.item_name}</td>
-                  <td class="text-right">${item.qty}</td>
-                  <td class="text-right">${item.grossWeight || item.gross_weight}</td>
-                  <td class="text-right">${item.netWeight || item.net_weight}</td>
-                  <td class="text-right">₹${item.rate}</td>
-                  <td class="text-right">₹${item.amount.toLocaleString()}</td>
+                  <td class="text-right">${toNumber(item.qty ?? item.quantity)}</td>
+                  <td class="text-right">${toNumber(item.grossWeight ?? item.gross_weight)}</td>
+                  <td class="text-right">${toNumber(item.netWeight ?? item.net_weight)}</td>
+                  <td class="text-right">₹${toNumber(item.rate)}</td>
+                  <td class="text-right">₹${toNumber(item.amount).toLocaleString()}</td>
                 </tr>
               `).join('')}
             </tbody>
@@ -293,12 +322,8 @@ export function VendorReceiptDialog({ open, onOpenChange }: VendorReceiptDialogP
               <p style="font-size: 0.85em;"><strong>Mode:</strong> ${d.paymentMode || d.payment_mode}</p>
             </div>
             <div class="totals">
-              <div class="totals-row"><span>Subtotal:</span><span>₹${(d.firstTotal || d.first_total).toLocaleString()}</span></div>
-              <div class="totals-row"><span>Cooli:</span><span>-₹${d.cooli.toLocaleString()}</span></div>
-              <div class="totals-row"><span>Rent:</span><span>-₹${d.rent.toLocaleString()}</span></div>
-              <div class="totals-row"><span>Padi:</span><span>-₹${d.padi.toLocaleString()}</span></div>
-              <div class="totals-row"><span>Loading:</span><span>-₹${(d.loadingCharge || d.loading_charge).toLocaleString()}</span></div>
-              <div class="totals-row"><span>Comm (${d.commissionPercent || d.commission_percent}%):</span><span>-₹${(d.commission || ((d.first_total * d.commission_percent) / 100 || 0)).toLocaleString()}</span></div>
+              <div class="totals-row"><span>Subtotal:</span><span>₹${printFirstTotal.toLocaleString()}</span></div>
+              ${printDeductions.map((row) => `<div class="totals-row"><span>${row.key === 'commission' ? `Comm (${printCommissionPercent}%)` : row.label}:</span><span>-₹${row.amount.toLocaleString()}</span></div>`).join('')}
               <div class="totals-row"><span>Previous Balance${!printIncludePreviousBalance ? ' (not included)' : ''}:</span><span>₹${printBreakdown.previousBalance.toLocaleString()}</span></div>
               <div class="totals-row"><span>Current Receipt Amount:</span><span>₹${printBreakdown.currentReceiptAmount.toLocaleString()}</span></div>
               ${printBreakdown.amountReceived > 0 ? `<div class="totals-row"><span>Amount Received:</span><span>-₹${printBreakdown.amountReceived.toLocaleString()}</span></div>` : ''}
@@ -552,7 +577,7 @@ export function VendorReceiptDialog({ open, onOpenChange }: VendorReceiptDialogP
                                                         type="number"
                                                         className="text-right border-slate-200 focus:border-primary h-8"
                                                         value={item.qty || ''}
-                                                        onChange={(e) => updateItem(item.id, 'qty', parseFloat(e.target.value) || 0)}
+                                                        onChange={(e) => updateItem(item.id, 'qty', parseAmount(e.target.value))}
                                                     />
                                                 </TableCell>
                                                 <TableCell>
@@ -560,7 +585,7 @@ export function VendorReceiptDialog({ open, onOpenChange }: VendorReceiptDialogP
                                                         type="number"
                                                         className="text-right border-slate-200 focus:border-primary h-8 font-mono text-xs"
                                                         value={item.grossWeight || ''}
-                                                        onChange={(e) => updateItem(item.id, 'grossWeight', parseFloat(e.target.value) || 0)}
+                                                        onChange={(e) => updateItem(item.id, 'grossWeight', parseAmount(e.target.value))}
                                                     />
                                                 </TableCell>
                                                 <TableCell>
@@ -568,7 +593,7 @@ export function VendorReceiptDialog({ open, onOpenChange }: VendorReceiptDialogP
                                                         type="number"
                                                         className="text-right border-slate-200 focus:border-primary h-8 font-mono text-xs"
                                                         value={item.netWeight || ''}
-                                                        onChange={(e) => updateItem(item.id, 'netWeight', parseFloat(e.target.value) || 0)}
+                                                        onChange={(e) => updateItem(item.id, 'netWeight', parseAmount(e.target.value))}
                                                     />
                                                 </TableCell>
                                                 <TableCell>
@@ -576,7 +601,7 @@ export function VendorReceiptDialog({ open, onOpenChange }: VendorReceiptDialogP
                                                         type="number"
                                                         className="text-right border-slate-200 focus:border-primary h-8"
                                                         value={item.rate || ''}
-                                                        onChange={(e) => updateItem(item.id, 'rate', parseFloat(e.target.value) || 0)}
+                                                        onChange={(e) => updateItem(item.id, 'rate', parseAmount(e.target.value))}
                                                     />
                                                 </TableCell>
                                                 <TableCell className="text-right font-bold text-slate-800 tabular-nums">
@@ -650,7 +675,7 @@ export function VendorReceiptDialog({ open, onOpenChange }: VendorReceiptDialogP
                                                 type="number"
                                                 className="h-8 text-right text-xs"
                                                 value={item.qty || ''}
-                                                onChange={(e) => updateItem(item.id, 'qty', parseFloat(e.target.value) || 0)}
+                                                onChange={(e) => updateItem(item.id, 'qty', parseAmount(e.target.value))}
                                             />
                                         </div>
                                         <div className="space-y-1">
@@ -659,7 +684,7 @@ export function VendorReceiptDialog({ open, onOpenChange }: VendorReceiptDialogP
                                                 type="number"
                                                 className="h-8 text-right text-xs"
                                                 value={item.rate || ''}
-                                                onChange={(e) => updateItem(item.id, 'rate', parseFloat(e.target.value) || 0)}
+                                                onChange={(e) => updateItem(item.id, 'rate', parseAmount(e.target.value))}
                                             />
                                         </div>
                                         <div className="space-y-1">
@@ -668,7 +693,7 @@ export function VendorReceiptDialog({ open, onOpenChange }: VendorReceiptDialogP
                                                 type="number"
                                                 className="h-8 text-right text-xs"
                                                 value={item.grossWeight || ''}
-                                                onChange={(e) => updateItem(item.id, 'grossWeight', parseFloat(e.target.value) || 0)}
+                                                onChange={(e) => updateItem(item.id, 'grossWeight', parseAmount(e.target.value))}
                                             />
                                         </div>
                                         <div className="space-y-1">
@@ -677,7 +702,7 @@ export function VendorReceiptDialog({ open, onOpenChange }: VendorReceiptDialogP
                                                 type="number"
                                                 className="h-8 text-right text-xs"
                                                 value={item.netWeight || ''}
-                                                onChange={(e) => updateItem(item.id, 'netWeight', parseFloat(e.target.value) || 0)}
+                                                onChange={(e) => updateItem(item.id, 'netWeight', parseAmount(e.target.value))}
                                             />
                                         </div>
                                     </div>
@@ -718,7 +743,7 @@ export function VendorReceiptDialog({ open, onOpenChange }: VendorReceiptDialogP
                                     <Label className="text-xs">Amount Received</Label>
                                     <div className="relative">
                                         <IndianRupee className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
-                                        <Input type="number" value={amountReceived || ''} onChange={(e) => setAmountReceived(parseFloat(e.target.value) || 0)} placeholder="0.00" className="h-8 pl-8" />
+                                        <Input type="number" value={amountReceived || ''} onChange={(e) => setAmountReceived(parseAmount(e.target.value))} placeholder="0.00" className="h-8 pl-8" />
                                     </div>
                                 </div>
                                 <div className="space-y-2">
@@ -736,26 +761,26 @@ export function VendorReceiptDialog({ open, onOpenChange }: VendorReceiptDialogP
                                 <div className="grid grid-cols-2 gap-x-4 gap-y-2">
                                     <div className="space-y-1">
                                         <Label className="text-[10px] text-muted-foreground uppercase font-bold">Cooli</Label>
-                                        <Input type="number" className="h-7 text-right text-xs" value={cooli || ''} onChange={(e) => setCooli(parseFloat(e.target.value) || 0)} />
+                                        <Input type="number" className="h-7 text-right text-xs" value={cooli || ''} onChange={(e) => setCooli(parseAmount(e.target.value))} />
                                     </div>
                                     <div className="space-y-1">
                                         <Label className="text-[10px] text-muted-foreground uppercase font-bold">Rent</Label>
-                                        <Input type="number" className="h-7 text-right text-xs" value={rent || ''} onChange={(e) => setRent(parseFloat(e.target.value) || 0)} />
+                                        <Input type="number" className="h-7 text-right text-xs" value={rent || ''} onChange={(e) => setRent(parseAmount(e.target.value))} />
                                     </div>
                                     <div className="space-y-1">
                                         <Label className="text-[10px] text-muted-foreground uppercase font-bold">Padi</Label>
-                                        <Input type="number" className="h-7 text-right text-xs" value={padi || ''} onChange={(e) => setPadi(parseFloat(e.target.value) || 0)} />
+                                        <Input type="number" className="h-7 text-right text-xs" value={padi || ''} onChange={(e) => setPadi(parseAmount(e.target.value))} />
                                     </div>
                                     <div className="space-y-1">
                                         <Label className="text-[10px] text-muted-foreground uppercase font-bold">Loading</Label>
-                                        <Input type="number" className="h-7 text-right text-xs" value={loadingCharge || ''} onChange={(e) => setLoadingCharge(parseFloat(e.target.value) || 0)} />
+                                        <Input type="number" className="h-7 text-right text-xs" value={loadingCharge || ''} onChange={(e) => setLoadingCharge(parseAmount(e.target.value))} />
                                     </div>
                                     <div className="space-y-1 col-span-2">
                                         <div className="flex justify-between text-[10px] text-muted-foreground uppercase font-bold mb-1">
                                             <Label>Commission ({commissionPercent}%)</Label>
                                             <span className="font-mono text-destructive">-₹{commission.toLocaleString()}</span>
                                         </div>
-                                        <Input type="number" className="h-7 text-right text-xs" value={commissionPercent || ''} onChange={(e) => setCommissionPercent(parseFloat(e.target.value) || 0)} />
+                                        <Input type="number" className="h-7 text-right text-xs" value={commissionPercent || ''} onChange={(e) => setCommissionPercent(parseAmount(e.target.value))} />
                                     </div>
                                 </div>
 

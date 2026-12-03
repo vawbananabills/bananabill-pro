@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from './useAuth';
+import { computeCustomerBalance } from '@/utils/customerBalance';
 
 export interface DashboardStats {
   todaySales: number;
@@ -73,7 +74,7 @@ export function useDashboardStats() {
           .eq('company_id', company.id),
         supabase
           .from('payments')
-          .select('amount')
+          .select('amount, discount')
           .eq('company_id', company.id),
         supabase
           .from('party_adjustments')
@@ -84,14 +85,13 @@ export function useDashboardStats() {
       const sumTotals = (data: { total: number }[] | null) =>
         (data || []).reduce((sum, inv) => sum + Number(inv.total || 0), 0);
 
-      // Calculate pending amount (total invoices - total payments - adjustments)
-      const totalInvoices = sumTotals(allInvoices.data);
-      const totalPayments = (allPayments.data || []).reduce((sum, p) => sum + Number(p.amount || 0), 0);
-      const totalAdjustments = (allAdjustments.data || []).reduce((sum, a) => {
-        const amount = Number(a.amount || 0);
-        return sum + (a.type === 'discount' ? amount : -amount);
-      }, 0);
-      const pendingAmount = totalInvoices - totalPayments - totalAdjustments;
+      // Calculate pending amount using the shared party-balance formula so it
+      // matches the customer list (payments include their discount/"less amount").
+      const pendingAmount = computeCustomerBalance({
+        invoices: allInvoices.data || [],
+        payments: allPayments.data || [],
+        adjustments: allAdjustments.data || [],
+      });
 
       return {
         todaySales: sumTotals(todayInvoices.data),

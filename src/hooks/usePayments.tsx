@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { toast } from 'sonner';
+import { computeInvoiceStatus, sumPaymentCredits } from '@/utils/customerBalance';
 
 export interface Payment {
   id: string;
@@ -20,6 +21,45 @@ export interface Payment {
 export interface PaymentWithDetails extends Payment {
   customer_name?: string;
   invoice_number?: string;
+}
+
+/**
+ * Re-derive an invoice's received_amount + status from the payments table.
+ *
+ * This replaces the old incremental arithmetic (received += amount + discount
+ * on create, received -= amount on delete) which drifted whenever a payment
+ * with a discount ("less amount") was edited or deleted: deleting such a
+ * payment used to leave the invoice's received_amount inflated, so the
+ * customer balance and the invoice outstanding no longer matched.
+ *
+ * (A database trigger does the same thing server-side once the
+ * 20261203000000_invoice_atomicity_payment_sync migration is applied; this
+ * client-side recalculation keeps things correct before/without it and is
+ * idempotent.)
+ */
+async function recalcInvoiceReceivedAmount(invoiceId: string | null | undefined) {
+  if (!invoiceId) return;
+
+  const { data: invoice } = await supabase
+    .from('invoices')
+    .select('total')
+    .eq('id', invoiceId)
+    .maybeSingle() as any;
+
+  if (!invoice) return;
+
+  const { data: invoicePayments } = await supabase
+    .from('payments' as any)
+    .select('amount, discount')
+    .eq('invoice_id', invoiceId) as any;
+
+  const received = sumPaymentCredits(invoicePayments || []);
+  const status = computeInvoiceStatus(received, Number(invoice.total) || 0);
+
+  await supabase
+    .from('invoices')
+    .update({ received_amount: received, status } as any)
+    .eq('id', invoiceId);
 }
 
 export function usePayments() {
@@ -52,6 +92,20 @@ export function usePayments() {
     enabled: !!company?.id,
   });
 
+  const invalidateBalanceViews = () => {
+    queryClient.invalidateQueries({ queryKey: ['payments'] });
+    queryClient.invalidateQueries({ queryKey: ['invoices'] });
+    queryClient.invalidateQueries({ queryKey: ['invoice-details'] });
+    queryClient.invalidateQueries({ queryKey: ['party-statement'] });
+    queryClient.invalidateQueries({ queryKey: ['party-adjustments'] });
+    queryClient.invalidateQueries({ queryKey: ['cash-ledger'] });
+    queryClient.invalidateQueries({ queryKey: ['day-book'] });
+    queryClient.invalidateQueries({ queryKey: ['balance-sheet'] });
+    queryClient.invalidateQueries({ queryKey: ['weekly-invoices'] });
+    queryClient.invalidateQueries({ queryKey: ['customers'] });
+    queryClient.invalidateQueries({ queryKey: ['vendor-statement'] });
+  };
+
   const createPayment = useMutation({
     mutationFn: async (payment: Omit<Payment, 'id' | 'company_id' | 'created_at' | 'created_by'>) => {
       if (!company?.id) throw new Error('No company found');
@@ -60,6 +114,8 @@ export function usePayments() {
         .from('payments' as any)
         .insert({
           ...payment,
+          amount: Number(payment.amount) || 0,
+          discount: Number(payment.discount) || 0,
           company_id: company.id,
           created_by: user?.id,
         } as any)
@@ -68,43 +124,16 @@ export function usePayments() {
 
       if (error) throw error;
 
-      // If payment is linked to an invoice, update the invoice's received_amount
+      // Keep the linked invoice's received_amount/status in sync with the
+      // payments table (derived, never incremental).
       if (payment.invoice_id) {
-        const { data: invoice } = await supabase
-          .from('invoices')
-          .select('received_amount, total')
-          .eq('id', payment.invoice_id)
-          .single() as any;
-
-        if (invoice) {
-          const totalApplied = (payment.amount || 0) + (payment.discount || 0);
-          const newReceivedAmount = (invoice.received_amount || 0) + totalApplied;
-          const newStatus = newReceivedAmount >= (invoice.total || 0) ? 'paid' :
-            newReceivedAmount > 0 ? 'partial' : 'pending';
-
-          await supabase
-            .from('invoices')
-            .update({
-              received_amount: newReceivedAmount,
-              status: newStatus
-            } as any)
-            .eq('id', payment.invoice_id);
-        }
+        await recalcInvoiceReceivedAmount(payment.invoice_id);
       }
 
       return data;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['payments'] });
-      queryClient.invalidateQueries({ queryKey: ['invoices'] });
-      queryClient.invalidateQueries({ queryKey: ['party-statement'] });
-      queryClient.invalidateQueries({ queryKey: ['party-adjustments'] });
-      queryClient.invalidateQueries({ queryKey: ['cash-ledger'] });
-      queryClient.invalidateQueries({ queryKey: ['day-book'] });
-      queryClient.invalidateQueries({ queryKey: ['balance-sheet'] });
-      queryClient.invalidateQueries({ queryKey: ['weekly-invoices'] });
-      queryClient.invalidateQueries({ queryKey: ['customers'] });
-      queryClient.invalidateQueries({ queryKey: ['vendor-statement'] });
+      invalidateBalanceViews();
       toast.success('Payment recorded successfully');
     },
     onError: (error) => {
@@ -117,11 +146,15 @@ export function usePayments() {
       if (!company?.id) throw new Error('No company found');
 
       const results = [];
+      const touchedInvoiceIds = new Set<string>();
+
       for (const payment of payments) {
         const { data, error } = await supabase
           .from('payments' as any)
           .insert({
             ...payment,
+            amount: Number(payment.amount) || 0,
+            discount: Number(payment.discount) || 0,
             company_id: company.id,
             created_by: user?.id,
           } as any)
@@ -131,44 +164,19 @@ export function usePayments() {
         if (error) throw error;
         results.push(data);
 
-        // Update invoice's received_amount
         if (payment.invoice_id) {
-          const { data: invoice } = await supabase
-            .from('invoices')
-            .select('received_amount, total')
-            .eq('id', payment.invoice_id)
-            .single() as any;
-
-          if (invoice) {
-            const totalApplied = (payment.amount || 0) + (payment.discount || 0);
-            const newReceivedAmount = (invoice.received_amount || 0) + totalApplied;
-            const newStatus = newReceivedAmount >= (invoice.total || 0) ? 'paid' :
-              newReceivedAmount > 0 ? 'partial' : 'pending';
-
-            await supabase
-              .from('invoices')
-              .update({
-                received_amount: newReceivedAmount,
-                status: newStatus
-              } as any)
-              .eq('id', payment.invoice_id);
-          }
+          touchedInvoiceIds.add(payment.invoice_id);
         }
+      }
+
+      for (const invoiceId of touchedInvoiceIds) {
+        await recalcInvoiceReceivedAmount(invoiceId);
       }
 
       return results;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['payments'] });
-      queryClient.invalidateQueries({ queryKey: ['invoices'] });
-      queryClient.invalidateQueries({ queryKey: ['party-statement'] });
-      queryClient.invalidateQueries({ queryKey: ['party-adjustments'] });
-      queryClient.invalidateQueries({ queryKey: ['cash-ledger'] });
-      queryClient.invalidateQueries({ queryKey: ['day-book'] });
-      queryClient.invalidateQueries({ queryKey: ['balance-sheet'] });
-      queryClient.invalidateQueries({ queryKey: ['weekly-invoices'] });
-      queryClient.invalidateQueries({ queryKey: ['customers'] });
-      queryClient.invalidateQueries({ queryKey: ['vendor-statement'] });
+      invalidateBalanceViews();
       toast.success('Payments recorded successfully');
     },
     onError: (error) => {
@@ -178,27 +186,41 @@ export function usePayments() {
 
   const updatePayment = useMutation({
     mutationFn: async ({ id, ...payment }: Partial<Payment> & { id: string }) => {
+      // Capture the old linkage so the previously-targeted invoice can be
+      // recalculated too (the invoice link or amount may have changed).
+      const { data: oldPayment } = await supabase
+        .from('payments' as any)
+        .select('invoice_id')
+        .eq('id', id)
+        .maybeSingle() as any;
+
       const { data, error } = await supabase
         .from('payments' as any)
-        .update(payment as any)
+        .update({
+          ...payment,
+          ...(payment.amount !== undefined ? { amount: Number(payment.amount) || 0 } : {}),
+          ...(payment.discount !== undefined ? { discount: Number(payment.discount) || 0 } : {}),
+        } as any)
         .eq('id', id)
         .select()
         .single();
 
       if (error) throw error;
+
+      // Previously editing a payment never touched the invoice's
+      // received_amount, so the invoice and the customer balance drifted
+      // apart. Recalculate both sides now.
+      const invoiceIds = new Set<string>();
+      if (oldPayment?.invoice_id) invoiceIds.add(oldPayment.invoice_id);
+      if (payment.invoice_id) invoiceIds.add(payment.invoice_id);
+      for (const invoiceId of invoiceIds) {
+        await recalcInvoiceReceivedAmount(invoiceId);
+      }
+
       return data;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['payments'] });
-      queryClient.invalidateQueries({ queryKey: ['invoices'] });
-      queryClient.invalidateQueries({ queryKey: ['party-statement'] });
-      queryClient.invalidateQueries({ queryKey: ['party-adjustments'] });
-      queryClient.invalidateQueries({ queryKey: ['cash-ledger'] });
-      queryClient.invalidateQueries({ queryKey: ['day-book'] });
-      queryClient.invalidateQueries({ queryKey: ['balance-sheet'] });
-      queryClient.invalidateQueries({ queryKey: ['weekly-invoices'] });
-      queryClient.invalidateQueries({ queryKey: ['customers'] });
-      queryClient.invalidateQueries({ queryKey: ['vendor-statement'] });
+      invalidateBalanceViews();
       toast.success('Payment updated successfully');
     },
     onError: (error) => {
@@ -208,12 +230,13 @@ export function usePayments() {
 
   const deletePayment = useMutation({
     mutationFn: async (id: string) => {
-      // Get the payment first to restore invoice amount
+      // Get the payment's invoice link so the invoice can be recalculated
+      // after deletion.
       const { data: payment } = await supabase
         .from('payments' as any)
-        .select('invoice_id, amount')
+        .select('invoice_id')
         .eq('id', id)
-        .single() as any;
+        .maybeSingle() as any;
 
       const { error } = await supabase
         .from('payments' as any)
@@ -222,40 +245,15 @@ export function usePayments() {
 
       if (error) throw error;
 
-      // Restore invoice received_amount
+      // Restore the invoice from the REMAINING payments (never by
+      // subtracting the deleted amount — that left discount/"less amount"
+      // residue behind and inflated the customer balance).
       if (payment?.invoice_id) {
-        const { data: invoice } = await supabase
-          .from('invoices')
-          .select('received_amount, total')
-          .eq('id', payment.invoice_id)
-          .single() as any;
-
-        if (invoice) {
-          const newReceivedAmount = Math.max(0, (invoice.received_amount || 0) - payment.amount);
-          const newStatus = newReceivedAmount >= (invoice.total || 0) ? 'paid' :
-            newReceivedAmount > 0 ? 'partial' : 'pending';
-
-          await supabase
-            .from('invoices')
-            .update({
-              received_amount: newReceivedAmount,
-              status: newStatus
-            } as any)
-            .eq('id', payment.invoice_id);
-        }
+        await recalcInvoiceReceivedAmount(payment.invoice_id);
       }
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['payments'] });
-      queryClient.invalidateQueries({ queryKey: ['invoices'] });
-      queryClient.invalidateQueries({ queryKey: ['party-statement'] });
-      queryClient.invalidateQueries({ queryKey: ['party-adjustments'] });
-      queryClient.invalidateQueries({ queryKey: ['cash-ledger'] });
-      queryClient.invalidateQueries({ queryKey: ['day-book'] });
-      queryClient.invalidateQueries({ queryKey: ['balance-sheet'] });
-      queryClient.invalidateQueries({ queryKey: ['weekly-invoices'] });
-      queryClient.invalidateQueries({ queryKey: ['customers'] });
-      queryClient.invalidateQueries({ queryKey: ['vendor-statement'] });
+      invalidateBalanceViews();
       toast.success('Payment deleted successfully');
     },
     onError: (error) => {

@@ -78,11 +78,16 @@ export function InvoiceViewDialog({ invoice, open, onOpenChange }: InvoiceViewDi
     generateQR();
   }, [company?.upi_id, invoice?.total, invoice?.invoice_number, company?.name]);
 
+  // Invoice documents show paise: every stored amount is exact to 2 decimals
+  // (round2), so showing 2 decimals here keeps line items visually summing to
+  // the printed totals instead of drifting (₹100.50 lines must not print as
+  // ₹101 each against a ₹201.00 total).
   const formatCurrency = (value: number) => {
     return new Intl.NumberFormat('en-IN', {
       style: 'currency',
       currency: 'INR',
-      minimumFractionDigits: 0,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
     }).format(value);
   };
 
@@ -115,39 +120,49 @@ export function InvoiceViewDialog({ invoice, open, onOpenChange }: InvoiceViewDi
             body { font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif; padding: 20px; font-size: 13px; color: #1f2937; background: #fff; }
             .invoice-container { max-width: 800px; margin: 0 auto; }
             
-            /* Header — spacing mirrors the screen (pb-4/mb-4 = 16px) */
-            .header { display: flex; justify-content: space-between; align-items: flex-start; padding-bottom: 16px; border-bottom: 3px solid #2563eb; margin-bottom: 16px; }
+            /* Header — ONE spacing scale: 16px between sections, 8px rows.
+               Every value below mirrors the screen's Tailwind classes exactly
+               (pb-4/mb-4=16px, border-b-2=2px, text-2xl=24px, text-sm=14px,
+               space-y-0.5=2px, text-3xl=30px, text-base=16px, mt-1=4px) */
+            .header { display: flex; justify-content: space-between; align-items: flex-start; padding-bottom: 16px; border-bottom: 2px solid #2563eb; margin-bottom: 16px; }
             .company-info { flex: 1; display: flex; align-items: flex-start; gap: 16px; }
             .company-logo { width: 64px; height: 64px; object-fit: contain; border-radius: 8px; }
-            .company-name, h1.company-name { font-size: 26px; font-weight: 700; color: #1e40af !important; margin-bottom: 8px; }
-            .company-details { color: #475569; line-height: 1.6; font-size: 12px; }
-            .company-details p { margin: 2px 0; }
+            .company-name, h1.company-name { font-size: 24px; font-weight: 700; color: #1e40af !important; margin-bottom: 0; }
+            .company-details { color: #475569; line-height: 1.6; font-size: 14px; }
+            .company-details p { margin: 0; }
+            .company-details p + p { margin-top: 2px; }
             .invoice-title { text-align: right; }
-            .invoice-title h1 { font-size: 32px; color: #1e40af !important; font-weight: 600; letter-spacing: 2px; }
-            .invoice-number { font-size: 14px; font-weight: 600; color: #1f2937; margin-top: 5px; }
+            .invoice-title h1 { font-size: 30px; color: #1e40af !important; font-weight: 600; letter-spacing: 2px; }
+            .invoice-number { font-size: 16px; font-weight: 600; color: #1f2937; margin-top: 4px; }
             
-            /* Meta Info */
+            /* Meta Info — mb-4=16px section gap, text-xs=12px, mb-1=4px,
+               text-lg=18px, space-y-1=4px row gap */
             .meta-section { display: flex; justify-content: space-between; margin-bottom: 16px; }
             .bill-to { flex: 1; }
-            .bill-to-label { font-size: 10px; text-transform: uppercase; color: #475569; font-weight: 600; margin-bottom: 5px; }
-            .bill-to-name { font-size: 16px; font-weight: 600; color: #1f2937; }
+            .bill-to-label { font-size: 12px; text-transform: uppercase; color: #475569; font-weight: 600; margin-bottom: 4px; }
+            .bill-to-name { font-size: 18px; font-weight: 600; color: #1f2937; }
             .invoice-details { text-align: right; }
-            .invoice-details p { margin: 3px 0; }
+            .invoice-details p { margin: 0; }
+            .invoice-details p + p { margin-top: 4px; }
             .invoice-details .label, .text-muted-foreground { color: #475569 !important; }
             .invoice-details .value { font-weight: 600; }
             
-            /* Status Badge */
-            .status-badge, [class*="status-"] { display: inline-block; padding: 4px 12px; border-radius: 20px; font-size: 10px; font-weight: 600; text-transform: uppercase; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+            /* Status Badge — mirrors the screen Badge (text-xs=12px,
+               py-0.5 px-2.5 = 2px 10px, rounded-md = 6px) */
+            .status-badge, [class*="status-"] { display: inline-block; padding: 2px 10px; border-radius: 6px; font-size: 12px; font-weight: 600; text-transform: uppercase; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
             .status-paid, .bg-green-100 { background-color: #dcfce7 !important; color: #166534 !important; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
             .status-pending, .bg-yellow-100 { background-color: #fef3c7 !important; color: #92400e !important; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
             .status-partial, .bg-blue-100 { background-color: #dbeafe !important; color: #1e40af !important; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
             
-            /* Table */
-            table { width: 100%; border-collapse: collapse; margin-bottom: 16px; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+            /* Table — py-2 px-3 = 8px/12px cell padding on screen AND print,
+               text-sm = 14px cells, text-xs = 12px headers. No margin on the
+               table itself: the .mb-4 wrapper owns the 16px section gap
+               (a second margin-bottom here doubled the gap in print). */
+            table { width: 100%; border-collapse: collapse; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
             thead tr, .bg-muted\\/50 { background-color: #f8fafc !important; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
             th { padding: 8px 12px; text-align: right; font-weight: 600; color: #334155; font-size: 12px; text-transform: uppercase; border-bottom: 2px solid #e2e8f0; }
             th:first-child, th:nth-child(2) { text-align: left; }
-            td { padding: 8px 12px; border-bottom: 1px solid #f1f5f9; font-size: 13px; font-weight: 500; color: #1f2937; text-align: right; font-variant-numeric: tabular-nums; }
+            td { padding: 8px 12px; border-bottom: 1px solid #f1f5f9; font-size: 14px; font-weight: 400; color: #1f2937; text-align: right; font-variant-numeric: tabular-nums; }
             td:first-child, td:nth-child(2) { text-align: left; }
             .text-left { text-align: left !important; }
             .text-right { text-align: right !important; }
@@ -157,32 +172,33 @@ export function InvoiceViewDialog({ invoice, open, onOpenChange }: InvoiceViewDi
             .font-semibold { font-weight: 600; }
             tr.bg-muted\\/30, .bg-muted\\/30 { background-color: #f1f5f9 !important; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
             
-            /* Totals */
-            .totals-section { display: flex; justify-content: flex-end; margin-bottom: 16px; }
+            /* Totals — w-72=288px box, p-4=16px padding, py-1.5=6px rows,
+               grand total: text-xl=20px, mt-2=8px, pt-3/py-2=12px/8px */
             .totals-box { width: 288px; background-color: #f8fafc !important; padding: 16px; border-radius: 8px; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
             .totals-row { display: flex; justify-content: space-between; padding: 6px 0; font-weight: 500; font-variant-numeric: tabular-nums; }
             .totals-row.discount, .text-green-600 { color: #16a34a !important; }
-            .totals-row.total { font-size: 18px; font-weight: 700; color: #1e40af; border-top: 2px solid #e2e8f0; margin-top: 8px; padding-top: 12px; }
+            .totals-row.total { font-size: 20px; font-weight: 700; color: #1e40af; border-top: 2px solid #e2e8f0; margin-top: 8px; padding: 12px 0 8px; }
             .totals-row.received { color: #16a34a !important; }
             .totals-row.balance { color: #dc2626 !important; font-weight: 600; }
             .totals-row.old-balance { color: #ea580c !important; }
             .text-primary { color: #1e40af !important; }
             
-            /* Footer */
+            /* Footer — gap-4/pt-4 = 16px, text-xs titles = 12px,
+               text-sm content = 14px, mb-2 = 8px */
             .footer-section { display: flex; gap: 16px; padding-top: 16px; border-top: 1px solid #e2e8f0; }
             .bank-details, .notes-section { flex: 1; }
-            .footer-title { font-size: 10px; text-transform: uppercase; color: #475569; font-weight: 600; margin-bottom: 8px; }
-            .footer-content { font-size: 12px; color: #334155; line-height: 1.6; white-space: pre-line; }
+            .footer-title { font-size: 12px; text-transform: uppercase; color: #475569; font-weight: 600; margin-bottom: 8px; }
+            .footer-content { font-size: 14px; color: #334155; line-height: 1.6; white-space: pre-line; }
             
-            /* QR Section */
-            .qr-section { text-align: center; padding: 15px; background-color: #f8fafc !important; border-radius: 8px; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+            /* QR Section — p-4 = 16px, mb-2 = 8px */
+            .qr-section { text-align: center; padding: 16px; background-color: #f8fafc !important; border-radius: 8px; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
             .qr-section img { margin-bottom: 8px; display: block; margin-left: auto; margin-right: auto; }
-            .qr-label { font-size: 10px; color: #475569; }
-            .upi-id { font-size: 11px; font-weight: 600; color: #1e40af; }
+            .qr-label { font-size: 12px; color: #475569; }
+            .upi-id { font-size: 14px; font-weight: 600; color: #1e40af; }
             
-            /* Terms */
+            /* Terms — mt-4 = 16px, pt-3 = 12px, text-xs = 12px */
             .terms { margin-top: 16px; padding-top: 12px; border-top: 1px solid #e2e8f0; }
-            .terms p { font-size: 11px; color: #475569; font-style: italic; }
+            .terms p { font-size: 12px; color: #475569; font-style: italic; }
             
             /* Separator */
             [data-slot="separator"], hr { height: 1px; background: #e2e8f0; border: none; margin: 8px 0; }
@@ -222,8 +238,10 @@ export function InvoiceViewDialog({ invoice, open, onOpenChange }: InvoiceViewDi
             .italic { font-style: italic; }
             .mx-2 { margin-left: 8px; margin-right: 8px; }
             .mx-auto { margin-left: auto; margin-right: auto; }
-            .mb-1, .mb-2 { margin-bottom: 8px; }
-            .mt-1, .mt-2 { margin-top: 4px; }
+            .mb-1 { margin-bottom: 4px; }
+            .mb-2 { margin-bottom: 8px; }
+            .mt-1 { margin-top: 4px; }
+            .mt-2 { margin-top: 8px; }
             .space-y-0\\.5 > * + * { margin-top: 2px; }
             .space-y-1 > * + * { margin-top: 4px; }
             .flex-1 { flex: 1; }
@@ -384,10 +402,10 @@ export function InvoiceViewDialog({ invoice, open, onOpenChange }: InvoiceViewDi
                 {/* Summary Row for regular items */}
                 {invoice.items.length > 0 && (
                   <tr className="bg-muted/30 font-semibold">
-                    <td colSpan={4} className="p-3 text-sm text-right">Items Total Weight:</td>
-                    <td className="p-3 text-sm text-right font-mono font-semibold tabular-nums">{totalNetWeight.toFixed(2)} kg</td>
-                    <td className="p-3"></td>
-                    <td className="p-3 text-sm text-right font-mono font-semibold tabular-nums">{formatCurrency(invoice.items.reduce((sum, item) => sum + item.total, 0))}</td>
+                    <td colSpan={4} className="py-2 px-3 text-sm text-right">Items Total Weight:</td>
+                    <td className="py-2 px-3 text-sm text-right font-mono font-semibold tabular-nums">{totalNetWeight.toFixed(2)} kg</td>
+                    <td className="py-2 px-3"></td>
+                    <td className="py-2 px-3 text-sm text-right font-mono font-semibold tabular-nums">{formatCurrency(invoice.items.reduce((sum, item) => sum + item.total, 0))}</td>
                   </tr>
                 )}
               </tbody>
@@ -422,10 +440,10 @@ export function InvoiceViewDialog({ invoice, open, onOpenChange }: InvoiceViewDi
                   ))}
                   {/* Summary Row for loose items */}
                   <tr className="bg-muted/30 font-semibold">
-                    <td colSpan={2} className="p-3 text-sm text-right">Loose Items Total:</td>
-                    <td className="p-3 text-sm text-right font-mono font-semibold tabular-nums">{totalLooseWeight.toFixed(3)} kg</td>
-                    <td className="p-3"></td>
-                    <td className="p-3 text-sm text-right font-mono font-semibold tabular-nums">{formatCurrency(looseItemsTotal)}</td>
+                    <td colSpan={2} className="py-2 px-3 text-sm text-right">Loose Items Total:</td>
+                    <td className="py-2 px-3 text-sm text-right font-mono font-semibold tabular-nums">{totalLooseWeight.toFixed(3)} kg</td>
+                    <td className="py-2 px-3"></td>
+                    <td className="py-2 px-3 text-sm text-right font-mono font-semibold tabular-nums">{formatCurrency(looseItemsTotal)}</td>
                   </tr>
                 </tbody>
               </table>

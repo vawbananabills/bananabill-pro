@@ -26,7 +26,14 @@ import { useCustomers } from '@/hooks/useCustomers';
 import { useInvoices } from '@/hooks/useInvoices';
 import { OPEN_PAYMENT_DIALOG_EVENT } from '@/components/GlobalKeyboardShortcuts';
 import { cn } from '@/lib/utils';
+import { toast } from 'sonner';
 import { Plus } from 'lucide-react';
+import { parseAmount, round2 } from '@/utils/money';
+import {
+  invoiceOutstandingBalance,
+  planInvoiceSettlement,
+  roundOffLessAmount,
+} from '@/utils/paymentSettlement';
 
 export function GlobalPaymentDialog() {
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -71,50 +78,68 @@ export function GlobalPaymentDialog() {
     0
   );
 
-  const autoAllocate = (totalAmount: number, discount: number, selectedIds: string[]) => {
+  // Cash is allocated across the selected invoices; the "Less Amount" is
+  // applied on top at submit time (see planInvoiceSettlement).
+  const autoAllocate = (totalAmount: number, _discount: number, selectedIds: string[]) => {
     const newAllocations: Record<string, number> = {};
-    let remaining = totalAmount + discount;
+    let remaining = Math.max(0, parseAmount(totalAmount));
 
     selectedIds.forEach((id) => {
       const inv = filteredInvoices.find((i) => i.id === id);
       if (inv) {
-        const balance = (inv.total || 0) - (inv.received_amount || 0);
+        const balance = invoiceOutstandingBalance(inv);
         const toApply = Math.max(0, Math.min(balance, remaining));
-        newAllocations[id] = parseFloat(toApply.toFixed(2));
-        remaining -= toApply;
+        newAllocations[id] = round2(toApply);
+        remaining = round2(remaining - toApply);
       }
     });
 
     setAllocations(newAllocations);
   };
 
+  // Outstanding balance of the selected invoices after the cash allocations
+  const selectedBalance = round2(
+    selectedInvoiceIds.reduce((sum, id) => {
+      const inv = invoices?.find((i) => i.id === id);
+      if (!inv) return sum;
+      return sum + Math.max(0, invoiceOutstandingBalance(inv) - (allocations[id] || 0));
+    }, 0)
+  );
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
+    const cashAmount = parseAmount(formData.amount);
+    const lessAmount = parseAmount(formData.discount);
+
+    if (cashAmount <= 0 && lessAmount <= 0) {
+      toast.error('Enter a payment amount or a less amount');
+      return;
+    }
+
     if (selectedInvoiceIds.length > 0) {
-      const paymentsToCreate = selectedInvoiceIds
-        .filter((id) => (allocations[id] || 0) > 0)
-        .map((invId) => ({
-          amount: Number(allocations[invId]) || 0,
-          discount: 0,
-          payment_date: formData.payment_date,
-          payment_method: formData.payment_method,
-          customer_id: formData.customer_id || null,
-          invoice_id: invId,
-          notes: formData.notes || null,
-        }));
+      const plan = planInvoiceSettlement({
+        cashAmount,
+        lessAmount,
+        allocations,
+        invoices: invoices || [],
+      });
 
-      const totalAllocated: number = (Object.values(allocations) as number[]).reduce(
-        (sum: number, val: number) => sum + (Number(val) || 0),
-        0
-      );
-      const remainingAmount: number =
-        (Number(parseFloat(formData.amount)) || 0) - totalAllocated;
+      const paymentsToCreate = plan.drafts.map((draft) => ({
+        amount: draft.amount,
+        discount: draft.discount,
+        payment_date: formData.payment_date,
+        payment_method: formData.payment_method,
+        customer_id: formData.customer_id || null,
+        invoice_id: draft.invoice_id,
+        notes: formData.notes || null,
+      }));
 
-      if (remainingAmount > 0) {
+      // Unallocated cash and unused less amount go to an advance payment
+      if (plan.unallocatedCash > 0 || plan.unusedLess > 0) {
         paymentsToCreate.push({
-          amount: parseFloat(remainingAmount.toFixed(2)),
-          discount: parseFloat(formData.discount) || 0,
+          amount: plan.unallocatedCash,
+          discount: plan.unusedLess,
           payment_date: formData.payment_date,
           payment_method: formData.payment_method,
           customer_id: formData.customer_id || null,
@@ -129,8 +154,8 @@ export function GlobalPaymentDialog() {
       }
     } else {
       const paymentData = {
-        amount: parseFloat(formData.amount) || 0,
-        discount: parseFloat(formData.discount) || 0,
+        amount: cashAmount,
+        discount: lessAmount,
         payment_date: formData.payment_date,
         payment_method: formData.payment_method,
         customer_id: formData.customer_id || null,
@@ -352,6 +377,7 @@ export function GlobalPaymentDialog() {
                 id="global-amount"
                 type="number"
                 step="0.01"
+                min="0"
                 value={formData.amount}
                 onChange={(e) => {
                   const val = e.target.value;
@@ -367,11 +393,29 @@ export function GlobalPaymentDialog() {
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="global-discount">Discount</Label>
+              <div className="flex items-center justify-between">
+                <Label htmlFor="global-discount">Less Amount (₹)</Label>
+                {selectedInvoiceIds.length > 0 && selectedBalance > 0 && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 px-2 text-[10px] text-primary"
+                    title={`Round off the selected balance (₹${selectedBalance.toLocaleString()}) to the nearest ₹10`}
+                    onClick={() => {
+                      const less = roundOffLessAmount(selectedBalance);
+                      setFormData({ ...formData, discount: less > 0 ? String(less) : '' });
+                    }}
+                  >
+                    Round Off
+                  </Button>
+                )}
+              </div>
               <Input
                 id="global-discount"
                 type="number"
                 step="0.01"
+                min="0"
                 value={formData.discount}
                 onChange={(e) => {
                   const val = e.target.value;
@@ -384,6 +428,11 @@ export function GlobalPaymentDialog() {
                 }}
                 placeholder="0.00"
               />
+              {selectedInvoiceIds.length > 0 && (
+                <p className="text-[10px] text-muted-foreground">
+                  Balance of selected bills: ₹{selectedBalance.toLocaleString()} · Less amount is written off while clearing
+                </p>
+              )}
             </div>
           </div>
 
@@ -395,7 +444,7 @@ export function GlobalPaymentDialog() {
               </div>
               {parseFloat(formData.discount) > 0 && (
                 <div className="flex justify-between">
-                  <span className="text-muted-foreground">Discount:</span>
+                  <span className="text-muted-foreground">Less Amount:</span>
                   <span className="font-medium text-green-600">₹{(parseFloat(formData.discount) || 0).toLocaleString()}</span>
                 </div>
               )}

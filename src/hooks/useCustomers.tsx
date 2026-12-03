@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from './useAuth';
 import { toast } from 'sonner';
+import { computeCustomerBalance } from '@/utils/customerBalance';
 
 export interface Customer {
   id: string;
@@ -55,23 +56,16 @@ export function useCustomers() {
         .eq('company_id', company.id)
         .in('customer_id', customersData.map(c => c.id));
 
-      // Calculate balance for each customer
+      // Calculate balance for each customer using the shared party-balance
+      // formula so the customer list, printed invoice and party statement
+      // always agree.
       return customersData.map(customer => {
-        const customerInvoices = (invoicesData || []).filter(i => i.customer_id === customer.id);
-        const customerPayments = (paymentsData || []).filter(p => p.customer_id === customer.id);
-        const customerAdjustments = (adjustmentsData || []).filter(a => a.customer_id === customer.id);
-
-        const totalInvoices = customerInvoices.reduce((sum, i) => sum + Number(i.total || 0), 0);
-        const totalPayments = customerPayments.reduce(
-          (sum, p) => sum + Number(p.amount || 0) + Number((p as any).discount || 0),
-          0
-        );
-        const totalAdjustments = customerAdjustments.reduce((sum, a) => {
-          const amount = Number(a.amount || 0);
-          return sum + (a.type === 'discount' ? amount : -amount);
-        }, 0);
-
-        const calculatedBalance = Number(customer.opening_balance || 0) + totalInvoices - totalPayments - totalAdjustments;
+        const calculatedBalance = computeCustomerBalance({
+          openingBalance: customer.opening_balance,
+          invoices: (invoicesData || []).filter(i => i.customer_id === customer.id),
+          payments: (paymentsData || []).filter(p => p.customer_id === customer.id),
+          adjustments: (adjustmentsData || []).filter(a => a.customer_id === customer.id),
+        });
 
         return {
           ...customer,

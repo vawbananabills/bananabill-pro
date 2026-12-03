@@ -1,7 +1,24 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
+import type { Json } from '@/integrations/supabase/types';
 import { useAuth } from './useAuth';
 import { toast } from 'sonner';
+import { sumPaymentCredits } from '@/utils/customerBalance';
+
+/**
+ * True when PostgREST could not find the RPC at all (migration not applied
+ * yet). In that case callers fall back to the step-by-step flow.
+ */
+function isMissingRpcError(error: unknown): boolean {
+  const err = error as { code?: string; message?: string } | null;
+  const code = String(err?.code ?? '');
+  const message = String(err?.message ?? '');
+  return (
+    code === 'PGRST202' ||
+    /could not find the function/i.test(message) ||
+    /schema cache/i.test(message)
+  );
+}
 
 export interface InvoiceItem {
   id?: string;
@@ -92,84 +109,120 @@ export function useInvoices() {
     }) => {
       if (!company?.id || !user?.id) throw new Error('Not authenticated');
 
-      // Create invoice
-      const { data: invoiceData, error: invoiceError } = await supabase
-        .from('invoices')
-        .insert({
-          ...invoice,
-          company_id: company.id,
-          created_by: user.id,
-        })
-        .select()
-        .single();
+      // Preferred path: single atomic Postgres RPC (invoice + items + loose
+      // items + payment + counter in one transaction). Falls back to the
+      // step-by-step flow with rollback when the migration is not applied.
+      const { data: rpcData, error: rpcError } = await supabase.rpc(
+        'create_invoice_with_items',
+        {
+          p_invoice: { ...invoice, company_id: company.id, created_by: user.id },
+          p_items: items as unknown as Json[],
+          p_loose_items: looseItems as unknown as Json[],
+        }
+      );
 
-      if (invoiceError) throw invoiceError;
+      if (!rpcError) return rpcData;
+      if (!isMissingRpcError(rpcError)) throw rpcError;
 
-      // Create invoice items
-      if (items.length > 0) {
-        const itemsWithInvoiceId = items.map(item => ({
-          invoice_id: invoiceData.id,
-          vendor_id: item.vendor_id,
-          product_id: item.product_id,
-          quantity: item.quantity,
-          gross_weight: item.gross_weight,
-          box_weight: item.box_weight,
-          benches_weight: item.benches_weight,
-          net_weight: item.net_weight,
-          rate: item.rate,
-          total: item.total,
-        }));
+      // ---- Fallback (legacy multi-call flow, now with rollback) ----
+      let createdInvoiceId: string | null = null;
 
-        const { error: itemsError } = await supabase
-          .from('invoice_items')
-          .insert(itemsWithInvoiceId);
-
-        if (itemsError) throw itemsError;
-      }
-
-      // Create loose invoice items
-      if (looseItems.length > 0) {
-        const looseItemsWithInvoiceId = looseItems.map(item => ({
-          invoice_id: invoiceData.id,
-          vendor_id: item.vendor_id,
-          loose_product_id: item.loose_product_id,
-          product_name: item.product_name,
-          net_weight: item.net_weight,
-          weight_unit: item.weight_unit,
-          rate: item.rate,
-          total: item.total,
-        }));
-
-        const { error: looseItemsError } = await supabase
-          .from('loose_invoice_items')
-          .insert(looseItemsWithInvoiceId);
-
-        if (looseItemsError) throw looseItemsError;
-      }
-
-      // Create payment record if received_amount > 0
-      if (invoice.received_amount && invoice.received_amount > 0) {
-        await supabase
-          .from('payments')
+      try {
+        // Create invoice
+        const { data: invoiceData, error: invoiceError } = await supabase
+          .from('invoices')
           .insert({
+            ...invoice,
             company_id: company.id,
-            invoice_id: invoiceData.id,
-            customer_id: invoice.customer_id,
-            amount: invoice.received_amount,
-            payment_date: invoice.date,
-            payment_method: invoice.payment_type === 'credit' ? 'credit' : invoice.payment_type === 'bank' ? 'bank_transfer' : 'cash',
-            notes: `Payment received with invoice ${invoice.invoice_number}`,
             created_by: user.id,
-          });
+          })
+          .select()
+          .single();
+
+        if (invoiceError) throw invoiceError;
+        createdInvoiceId = invoiceData.id;
+
+        // Create invoice items
+        if (items.length > 0) {
+          const itemsWithInvoiceId = items.map(item => ({
+            invoice_id: invoiceData.id,
+            vendor_id: item.vendor_id,
+            product_id: item.product_id,
+            quantity: item.quantity,
+            gross_weight: item.gross_weight,
+            box_weight: item.box_weight,
+            benches_weight: item.benches_weight,
+            net_weight: item.net_weight,
+            rate: item.rate,
+            total: item.total,
+          }));
+
+          const { error: itemsError } = await supabase
+            .from('invoice_items')
+            .insert(itemsWithInvoiceId);
+
+          if (itemsError) throw itemsError;
+        }
+
+        // Create loose invoice items
+        if (looseItems.length > 0) {
+          const looseItemsWithInvoiceId = looseItems.map(item => ({
+            invoice_id: invoiceData.id,
+            vendor_id: item.vendor_id,
+            loose_product_id: item.loose_product_id,
+            product_name: item.product_name,
+            net_weight: item.net_weight,
+            weight_unit: item.weight_unit,
+            rate: item.rate,
+            total: item.total,
+          }));
+
+          const { error: looseItemsError } = await supabase
+            .from('loose_invoice_items')
+            .insert(looseItemsWithInvoiceId);
+
+          if (looseItemsError) throw looseItemsError;
+        }
+
+        // Create payment record if received_amount > 0
+        if (invoice.received_amount && invoice.received_amount > 0) {
+          const { error: paymentError } = await supabase
+            .from('payments')
+            .insert({
+              company_id: company.id,
+              invoice_id: invoiceData.id,
+              customer_id: invoice.customer_id,
+              amount: invoice.received_amount,
+              payment_date: invoice.date,
+              payment_method: invoice.payment_type === 'credit' ? 'credit' : invoice.payment_type === 'bank' ? 'bank_transfer' : 'cash',
+              notes: `Payment received with invoice ${invoice.invoice_number}`,
+              created_by: user.id,
+            });
+
+          if (paymentError) throw paymentError;
+        }
+      } catch (error) {
+        // Roll back the partially-created invoice so no orphan without items
+        // is left behind.
+        if (createdInvoiceId) {
+          await supabase.from('payments').delete().eq('invoice_id', createdInvoiceId);
+          await supabase.from('loose_invoice_items').delete().eq('invoice_id', createdInvoiceId);
+          await supabase.from('invoices').delete().eq('id', createdInvoiceId);
+        }
+        throw error;
       }
 
-      // Update next invoice number
-      await supabase
+      // Update next invoice number (non-critical; invoice is already saved)
+      const { error: counterError } = await supabase
         .from('companies')
         .update({ next_invoice_number: (company.next_invoice_number || 1) + 1 })
         .eq('id', company.id);
 
-      return invoiceData;
+      if (counterError) {
+        console.warn('Failed to advance invoice counter:', counterError.message);
+      }
+
+      return { id: createdInvoiceId };
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['invoices'] });
@@ -204,12 +257,25 @@ export function useInvoices() {
 
   const deleteInvoice = useMutation({
     mutationFn: async (id: string) => {
-      // Delete loose invoice items first
-      await supabase
+      // Delete payments linked to this invoice first. The FK is ON DELETE SET
+      // NULL, so otherwise the payments would survive as orphans and keep
+      // reducing the customer's balance after the invoice is gone.
+      const { error: paymentsError } = await supabase
+        .from('payments')
+        .delete()
+        .eq('invoice_id', id);
+
+      if (paymentsError) throw paymentsError;
+
+      // Delete loose invoice items (no FK cascade on this table)
+      const { error: looseError } = await supabase
         .from('loose_invoice_items')
         .delete()
         .eq('invoice_id', id);
 
+      if (looseError) throw looseError;
+
+      // invoice_items cascade-delete with the invoice
       const { error } = await supabase
         .from('invoices')
         .delete()
@@ -240,18 +306,27 @@ export function useInvoices() {
     }) => {
       if (!company?.id || !user?.id) throw new Error('Not authenticated');
 
-      // Get old received_amount to track difference
-      const { data: oldInvoice } = await supabase
-        .from('invoices')
-        .select('received_amount')
-        .eq('id', id)
-        .maybeSingle();
+      // Preferred path: single atomic Postgres RPC (header + item replace +
+      // payment sync in one transaction). Previously the items were deleted
+      // before being re-inserted, so any failure in between left an invoice
+      // with no items at all.
+      const { data: rpcData, error: rpcError } = await supabase.rpc(
+        'update_invoice_with_items',
+        {
+          p_invoice_id: id,
+          p_invoice: invoice,
+          p_items: items as unknown as Json[],
+          p_loose_items: looseItems as unknown as Json[],
+        }
+      );
 
-      const oldReceivedAmount = (oldInvoice?.received_amount as number) || 0;
-      const newReceivedAmount = invoice.received_amount || 0;
-      const paymentDifference = newReceivedAmount - oldReceivedAmount;
+      if (!rpcError) return rpcData;
+      if (!isMissingRpcError(rpcError)) throw rpcError;
 
-      // Update invoice
+      // ---- Fallback (legacy multi-call flow, reordered to be safe) ----
+      const newReceivedAmount = Number(invoice.received_amount) || 0;
+
+      // 1. Update invoice header
       const { data: invoiceData, error: invoiceError } = await supabase
         .from('invoices')
         .update({
@@ -273,19 +348,19 @@ export function useInvoices() {
 
       if (invoiceError) throw invoiceError;
 
-      // Delete existing items
-      await supabase
+      // 2. Remember the old item ids FIRST, then insert the new items, and
+      //    only delete the old ones after the inserts succeeded. A failure
+      //    midway can no longer leave the invoice empty.
+      const { data: oldItems } = await supabase
         .from('invoice_items')
-        .delete()
+        .select('id')
         .eq('invoice_id', id);
 
-      // Delete existing loose items
-      await supabase
+      const { data: oldLooseItems } = await supabase
         .from('loose_invoice_items')
-        .delete()
+        .select('id')
         .eq('invoice_id', id);
 
-      // Create new invoice items
       if (items.length > 0) {
         const itemsWithInvoiceId = items.map(item => ({
           invoice_id: id,
@@ -307,7 +382,6 @@ export function useInvoices() {
         if (itemsError) throw itemsError;
       }
 
-      // Create new loose invoice items
       if (looseItems.length > 0) {
         const looseItemsWithInvoiceId = looseItems.map(item => ({
           invoice_id: id,
@@ -327,49 +401,74 @@ export function useInvoices() {
         if (looseItemsError) throw looseItemsError;
       }
 
-      // Sync payment record with received_amount changes
-      if (paymentDifference !== 0) {
-        // Find existing auto-created payment for this invoice
-        const { data: existingPayments } = await supabase
-          .from('payments')
-          .select('id, amount')
-          .eq('invoice_id', id)
-          .like('notes', '%Payment received%invoice%');
+      const oldItemIds = (oldItems || []).map((row) => row.id);
+      const oldLooseItemIds = (oldLooseItems || []).map((row) => row.id);
 
-        if (existingPayments && existingPayments.length > 0) {
-          // Update the first auto-created payment with the new total received amount
-          const existingPayment = existingPayments[0];
-          if (newReceivedAmount > 0) {
-            await supabase
-              .from('payments')
-              .update({
-                amount: newReceivedAmount,
-                payment_date: invoice.date,
-                payment_method: invoice.payment_type === 'credit' ? 'credit' : invoice.payment_type === 'bank' ? 'bank_transfer' : 'cash',
-              })
-              .eq('id', existingPayment.id);
-          } else {
-            // Delete payment if received amount is now 0
-            await supabase
-              .from('payments')
-              .delete()
-              .eq('id', existingPayment.id);
-          }
-        } else if (newReceivedAmount > 0) {
-          // No existing payment, create new one
-          await supabase
+      if (oldItemIds.length > 0) {
+        const { error: deleteError } = await supabase
+          .from('invoice_items')
+          .delete()
+          .in('id', oldItemIds);
+        if (deleteError) throw deleteError;
+      }
+
+      if (oldLooseItemIds.length > 0) {
+        const { error: deleteLooseError } = await supabase
+          .from('loose_invoice_items')
+          .delete()
+          .in('id', oldLooseItemIds);
+        if (deleteLooseError) throw deleteLooseError;
+      }
+
+      // 3. Sync the auto-created payment so the sum of ALL payments linked to
+      //    this invoice equals the received amount. Manual payments are left
+      //    untouched; the auto payment absorbs the difference.
+      const { data: allPayments } = await supabase
+        .from('payments')
+        .select('id, amount, discount, notes')
+        .eq('invoice_id', id);
+
+      const paymentRows = allPayments || [];
+      const autoPayment = paymentRows.find(p => (p.notes || '').startsWith('Payment received'));
+      const otherSum = sumPaymentCredits(
+        paymentRows.filter(p => !autoPayment || p.id !== autoPayment.id)
+      );
+      const autoAmount = newReceivedAmount - otherSum;
+
+      const paymentMethod = invoice.payment_type === 'credit' ? 'credit' : invoice.payment_type === 'bank' ? 'bank_transfer' : 'cash';
+
+      if (autoPayment) {
+        if (autoAmount > 0) {
+          const { error: updatePaymentError } = await supabase
             .from('payments')
-            .insert({
-              company_id: company.id,
-              invoice_id: id,
-              customer_id: invoice.customer_id,
-              amount: newReceivedAmount,
+            .update({
+              amount: autoAmount,
               payment_date: invoice.date,
-              payment_method: invoice.payment_type === 'credit' ? 'credit' : invoice.payment_type === 'bank' ? 'bank_transfer' : 'cash',
-              notes: `Payment received for invoice ${invoice.invoice_number}`,
-              created_by: user.id,
-            });
+              payment_method: paymentMethod,
+            })
+            .eq('id', autoPayment.id);
+          if (updatePaymentError) throw updatePaymentError;
+        } else {
+          const { error: deletePaymentError } = await supabase
+            .from('payments')
+            .delete()
+            .eq('id', autoPayment.id);
+          if (deletePaymentError) throw deletePaymentError;
         }
+      } else if (autoAmount > 0) {
+        const { error: insertPaymentError } = await supabase
+          .from('payments')
+          .insert({
+            company_id: company.id,
+            invoice_id: id,
+            customer_id: invoice.customer_id,
+            amount: autoAmount,
+            payment_date: invoice.date,
+            payment_method: paymentMethod,
+            notes: `Payment received for invoice ${invoice.invoice_number}`,
+            created_by: user.id,
+          });
+        if (insertPaymentError) throw insertPaymentError;
       }
 
       return invoiceData;
