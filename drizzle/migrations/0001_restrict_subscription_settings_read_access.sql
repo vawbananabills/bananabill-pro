@@ -1,0 +1,1 @@
+DROP POLICY IF EXISTS "Authenticated users can view subscription settings" ON public.subscription_settings;
