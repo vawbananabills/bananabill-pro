@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Link, useSearchParams, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useSearchParams, useNavigate } from 'react-router-dom';
+import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -27,11 +28,14 @@ const loginSchema = z.object({
 export default function Auth() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { signUp, signIn, user } = useAuth();
+  const { signUp, signIn, user, isRecoveryMode, updatePassword } = useAuth();
   const isSignup = searchParams.get('signup') === 'true';
 
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [resetLoading, setResetLoading] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formData, setFormData] = useState({
     email: '',
@@ -60,10 +64,106 @@ export default function Auth() {
     setLoading(false);
   };
 
-  // Redirect if already logged in
-  if (user) {
+  const handleForgotPassword = async () => {
+    if (!formData.email) {
+      setErrors({ email: 'Enter your email above first, then tap "Forgot password?"' });
+      return;
+    }
+    setErrors({});
+    setResetLoading(true);
+    const { error } = await supabase.auth.resetPasswordForEmail(formData.email, {
+      redirectTo: `${window.location.origin}/auth`,
+    });
+    setResetLoading(false);
+    if (error) {
+      toast.error(error.message);
+    } else {
+      toast.success('Password reset link sent — check your email.');
+    }
+  };
+
+  const handleUpdatePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newPassword.length < 6) {
+      setErrors({ password: 'Password must be at least 6 characters' });
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setErrors({ password: 'Passwords do not match' });
+      return;
+    }
+    setErrors({});
+    setLoading(true);
+    const { error } = await updatePassword(newPassword);
+    setLoading(false);
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
+    toast.success('Password updated!');
     navigate('/dashboard', { replace: true });
-    return null;
+  };
+
+  // Redirect if already logged in. Recovery users keep this page so they
+  // can set a new password instead of bouncing into the dashboard.
+  if (user && !isRecoveryMode) {
+    return <Navigate to="/dashboard" replace />;
+  }
+
+  if (isRecoveryMode && user) {
+    return (
+      <div className="min-h-screen bg-background flex items-center justify-center p-6">
+        <div className="w-full max-w-md">
+          <Card className="border-0 shadow-xl">
+            <CardHeader className="space-y-1 pb-4">
+              <div className="flex items-center gap-3 mb-4">
+                <div className="w-10 h-10 rounded-lg bg-[image:var(--gradient-primary)] flex items-center justify-center shadow-glow text-2xl">🍌</div>
+                <span className="font-semibold text-xl">BananaBills</span>
+              </div>
+              <CardTitle className="text-2xl">Set a new password</CardTitle>
+              <CardDescription>
+                Choose a new password for {user.email}.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <form onSubmit={handleUpdatePassword} className="space-y-4">
+                <div className="space-y-2">
+                  <Label htmlFor="new-password">New password</Label>
+                  <Input
+                    id="new-password"
+                    type={showPassword ? 'text' : 'password'}
+                    placeholder="••••••••"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    className={errors.password ? 'border-destructive' : ''}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="confirm-password">Confirm new password</Label>
+                  <Input
+                    id="confirm-password"
+                    type={showPassword ? 'text' : 'password'}
+                    placeholder="••••••••"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    className={errors.password ? 'border-destructive' : ''}
+                  />
+                  {errors.password && <p className="text-sm text-destructive">{errors.password}</p>}
+                </div>
+                <Button type="submit" className="w-full" disabled={loading}>
+                  {loading ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin mr-2" />
+                      Please wait...
+                    </>
+                  ) : 'Update password'}
+                </Button>
+              </form>
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+    );
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -211,8 +311,13 @@ export default function Auth() {
                   <div className="flex items-center justify-between">
                     <Label htmlFor="password">Password</Label>
                     {!isSignup && (
-                      <button type="button" className="text-sm text-primary hover:underline">
-                        Forgot password?
+                      <button
+                        type="button"
+                        onClick={handleForgotPassword}
+                        disabled={resetLoading}
+                        className="text-sm text-primary hover:underline disabled:opacity-50"
+                      >
+                        {resetLoading ? 'Sending…' : 'Forgot password?'}
                       </button>
                     )}
                   </div>

@@ -31,7 +31,10 @@ export function useDashboardStats() {
 
       const today = new Date();
       const startOfDay = new Date(today.getFullYear(), today.getMonth(), today.getDate()).toISOString();
-      const startOfWeek = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 7).toISOString();
+      // Calendar week starting Monday (the old "today - 7" window actually
+      // spanned 8 days and mixed two weeks together).
+      const daysSinceMonday = (today.getDay() + 6) % 7;
+      const startOfWeek = new Date(today.getFullYear(), today.getMonth(), today.getDate() - daysSinceMonday).toISOString();
       const startOfMonth = new Date(today.getFullYear(), today.getMonth(), 1).toISOString();
 
       // Fetch all data in parallel

@@ -24,6 +24,7 @@ import {
     getVendorReceiptPayableBreakdown,
 } from '@/utils/vendorReceiptTotals';
 import { parseAmount, round2, sumMoney } from '@/utils/money';
+import { printHtmlDocument, escapeHtml } from '@/utils/print';
 
 interface VendorReceiptDialogProps {
     open: boolean;
@@ -255,13 +256,10 @@ export function VendorReceiptDialog({ open, onOpenChange }: VendorReceiptDialogP
             includePreviousBalance: printIncludePreviousBalance,
         });
 
-        const printWindow = window.open('', '_blank');
-        if (!printWindow) return;
-
-        printWindow.document.write(`
+        const html = `
       <html>
         <head>
-          <title>Vendor Receipt - ${d.receiptNumber}</title>
+          <title>Vendor Receipt - ${escapeHtml(d.receiptNumber)}</title>
           <style>
             body { font-family: sans-serif; padding: 20px; color: #333; line-height: 1.4; }
             .header { text-align: center; margin-bottom: 20px; border-bottom: 2px solid #eee; padding-bottom: 10px; }
@@ -279,16 +277,16 @@ export function VendorReceiptDialog({ open, onOpenChange }: VendorReceiptDialogP
         </head>
         <body>
           <div class="header">
-            <h1 style="margin: 0; font-size: 1.5em;">${company?.name || 'Company Name'}</h1>
+            <h1 style="margin: 0; font-size: 1.5em;">${escapeHtml(company?.name || 'Company Name')}</h1>
             <p style="margin: 5px 0; font-size: 0.9em;">Vendor Receipt</p>
           </div>
           <div class="receipt-info">
             <div>
-              <p><strong>Vendor:</strong> ${d.vendorName || (d.vendors?.name)}</p>
-              <p><strong>Vehicle:</strong> ${d.vehicleNumber || '-'}</p>
+              <p><strong>Vendor:</strong> ${escapeHtml(d.vendorName || (d.vendors?.name))}</p>
+              <p><strong>Vehicle:</strong> ${escapeHtml(d.vehicleNumber || '-')}</p>
             </div>
             <div style="text-align: right;">
-              <p><strong>No:</strong> ${d.receiptNumber || d.receipt_number}</p>
+              <p><strong>No:</strong> ${escapeHtml(d.receiptNumber || d.receipt_number)}</p>
               <p><strong>Date:</strong> ${format(new Date(d.date), 'dd MMM yyyy')}</p>
             </div>
           </div>
@@ -306,7 +304,7 @@ export function VendorReceiptDialog({ open, onOpenChange }: VendorReceiptDialogP
             <tbody>
               ${(d.items || []).map((item: any) => `
                 <tr>
-                  <td>${item.itemName || item.item_name}</td>
+                  <td>${escapeHtml(item.itemName || item.item_name)}</td>
                   <td class="text-right">${toNumber(item.qty ?? item.quantity)}</td>
                   <td class="text-right">${toNumber(item.grossWeight ?? item.gross_weight)}</td>
                   <td class="text-right">${toNumber(item.netWeight ?? item.net_weight)}</td>
@@ -318,12 +316,12 @@ export function VendorReceiptDialog({ open, onOpenChange }: VendorReceiptDialogP
           </table>
           <div style="display: flex; justify-content: space-between;">
             <div style="width: 50%;">
-              <p style="font-size: 0.85em;"><strong>Notes:</strong> ${d.notes || '-'}</p>
-              <p style="font-size: 0.85em;"><strong>Mode:</strong> ${d.paymentMode || d.payment_mode}</p>
+              <p style="font-size: 0.85em;"><strong>Notes:</strong> ${escapeHtml(d.notes || '-')}</p>
+              <p style="font-size: 0.85em;"><strong>Mode:</strong> ${escapeHtml(d.paymentMode || d.payment_mode)}</p>
             </div>
             <div class="totals">
               <div class="totals-row"><span>Subtotal:</span><span>₹${printFirstTotal.toLocaleString()}</span></div>
-              ${printDeductions.map((row) => `<div class="totals-row"><span>${row.key === 'commission' ? `Comm (${printCommissionPercent}%)` : row.label}:</span><span>-₹${row.amount.toLocaleString()}</span></div>`).join('')}
+              ${printDeductions.map((row) => `<div class="totals-row"><span>${row.key === 'commission' ? `Comm (${printCommissionPercent}%)` : escapeHtml(row.label)}:</span><span>-₹${row.amount.toLocaleString()}</span></div>`).join('')}
               <div class="totals-row"><span>Previous Balance${!printIncludePreviousBalance ? ' (not included)' : ''}:</span><span>₹${printBreakdown.previousBalance.toLocaleString()}</span></div>
               <div class="totals-row"><span>Current Receipt Amount:</span><span>₹${printBreakdown.currentReceiptAmount.toLocaleString()}</span></div>
               ${printBreakdown.amountReceived > 0 ? `<div class="totals-row"><span>Amount Received:</span><span>-₹${printBreakdown.amountReceived.toLocaleString()}</span></div>` : ''}
@@ -336,12 +334,11 @@ export function VendorReceiptDialog({ open, onOpenChange }: VendorReceiptDialogP
           </div>
         </body>
       </html>
-    `);
-        printWindow.document.close();
-        printWindow.focus();
-        setTimeout(() => {
-            printWindow.print();
-        }, 250);
+    `;
+
+        if (!printHtmlDocument(html)) {
+            toast.error('Please allow pop-ups to print');
+        }
     };
 
     const handleSave = async (andPrint = false) => {

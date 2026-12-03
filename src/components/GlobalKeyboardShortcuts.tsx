@@ -11,11 +11,11 @@ export function GlobalKeyboardShortcuts() {
   const location = useLocation();
 
   const handleKeyDown = useCallback((e: KeyboardEvent) => {
-    // Skip if user is typing in an input or textarea, unless it's an Alt shortcut or Ctrl+K
+    // Skip if user is typing in an input or textarea (Alt shortcuts still work)
     const target = e.target as HTMLElement;
     const tagName = target.tagName.toLowerCase();
     if (tagName === 'input' || tagName === 'textarea' || target.isContentEditable) {
-      if (!e.altKey && !((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k')) {
+      if (!e.altKey) {
         return;
       }
     }
@@ -28,17 +28,7 @@ export function GlobalKeyboardShortcuts() {
       return;
     }
 
-    // Ctrl/Cmd + K: Go to search/command (future enhancement)
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-      e.preventDefault();
-      // Focus search input in header if available
-      const searchInput = document.querySelector('header input[placeholder*="Search"]') as HTMLInputElement;
-      if (searchInput) {
-        searchInput.focus();
-        toast.info('Search activated (Ctrl+K)');
-      }
-      return;
-    }
+    // Ctrl/Cmd + K (quick search) is handled globally by QuickSearchDialog.
 
     // Alt + D: Dashboard
     if (e.altKey && e.key.toLowerCase() === 'd' && !e.shiftKey) {

@@ -20,6 +20,7 @@ import { format, startOfWeek, endOfWeek, subWeeks, startOfMonth, endOfMonth } fr
 import { CalendarIcon, Loader2, Printer, Download, Calendar as CalendarIcon2, Save, Plus, CreditCard, FolderOpen, Eye, EyeOff } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
+import { printHtmlDocument, escapeHtml } from '@/utils/print';
 import QRCode from 'qrcode';
 import { SavedWeeklyInvoicesDialog } from './SavedWeeklyInvoicesDialog';
 import { parseAmount, computeInvoiceTotal } from '@/utils/money';
@@ -384,17 +385,11 @@ export function WeeklyInvoiceDialog({ open, onOpenChange }: WeeklyInvoiceDialogP
     const printContent = printRef.current;
     if (!printContent) return;
 
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) {
-      alert('Please allow pop-ups to print');
-      return;
-    }
-
-    printWindow.document.write(`
+    const html = `
       <!DOCTYPE html>
       <html>
         <head>
-          <title>Weekly Invoice - ${selectedCustomerData?.name}</title>
+          <title>Weekly Invoice - ${escapeHtml(selectedCustomerData?.name)}</title>
           <style>
             * { margin: 0; padding: 0; box-sizing: border-box; }
             body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; padding: 20px; font-size: 12px; color: #333; background: #fff; }
@@ -520,13 +515,11 @@ export function WeeklyInvoiceDialog({ open, onOpenChange }: WeeklyInvoiceDialogP
           ${printContent.innerHTML}
         </body>
       </html>
-    `);
-    printWindow.document.close();
-    printWindow.focus();
-    setTimeout(() => {
-      printWindow.print();
-      printWindow.close();
-    }, 250);
+    `;
+
+    if (!printHtmlDocument(html)) {
+      toast.error('Please allow pop-ups to print');
+    }
   };
 
   const hasData = data && (data.items.length > 0 || data.looseItems.length > 0);

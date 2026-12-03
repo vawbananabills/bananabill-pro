@@ -1,12 +1,11 @@
 import { Search, Plus, RefreshCw, CheckCircle2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Link } from 'react-router-dom';
 import { MobileSidebar } from './MobileSidebar';
 import { NotificationDropdown } from '@/components/notifications/NotificationDropdown';
 import { SendNotificationDialog } from '@/components/notifications/SendNotificationDialog';
-import { SyncStatusIndicator } from '@/components/sync/SyncStatusIndicator';
-import { useSuperAdmin } from '@/hooks/useSuperAdmin';
+import { OPEN_SEARCH_EVENT } from '@/components/QuickSearchDialog';
+import { useUserRole } from '@/hooks/useUserRole';
 import { KeyboardShortcutsHelp } from '@/components/KeyboardShortcutsHelp';
 import { useAppUpdate } from '@/hooks/useAppUpdate';
 
@@ -16,7 +15,7 @@ interface HeaderProps {
 }
 
 export function Header({ title, subtitle }: HeaderProps) {
-  const { isSuperAdmin } = useSuperAdmin();
+  const { isSuperAdmin } = useUserRole();
   const { updateAvailable, applyUpdate } = useAppUpdate();
 
   return (
@@ -49,15 +48,18 @@ export function Header({ title, subtitle }: HeaderProps) {
           </div>
         )}
 
-        <div className="relative hidden lg:block">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-          <Input 
-            placeholder="Search invoices, customers..." 
-            className="pl-9 w-64 bg-background"
-          />
-        </div>
-
-        <SyncStatusIndicator />
+        <button
+          type="button"
+          onClick={() => window.dispatchEvent(new CustomEvent(OPEN_SEARCH_EVENT))}
+          className="hidden lg:flex items-center gap-2 w-64 h-9 rounded-md border border-input bg-background px-3 text-sm text-muted-foreground shadow-sm transition-colors hover:bg-muted/50"
+          aria-label="Search invoices, customers (Ctrl+K)"
+        >
+          <Search className="w-4 h-4 shrink-0" />
+          <span className="flex-1 text-left">Search invoices, customers...</span>
+          <kbd className="pointer-events-none select-none rounded border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+            Ctrl K
+          </kbd>
+        </button>
 
         <KeyboardShortcutsHelp />
 

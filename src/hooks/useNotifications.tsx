@@ -1,7 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from './useAuth';
-import { useToast } from './use-toast';
+import { toast } from 'sonner';
 import { useEffect } from 'react';
 
 export interface Notification {
@@ -25,7 +25,6 @@ export interface NotificationRead {
 
 export function useNotifications() {
   const { user } = useAuth();
-  const { toast } = useToast();
   const queryClient = useQueryClient();
 
   // Fetch notifications for the current user
@@ -119,10 +118,10 @@ export function useNotifications() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['notifications'] });
-      toast({ title: 'Notification sent successfully' });
+      toast.success('Notification sent successfully');
     },
     onError: (error: any) => {
-      toast({ title: 'Failed to send notification', description: error.message, variant: 'destructive' });
+      toast.error('Failed to send notification', { description: error.message });
     },
   });
 

@@ -36,7 +36,33 @@ import {
 } from '@/utils/paymentSettlement';
 
 export function GlobalPaymentDialog() {
-  const [dialogOpen, setDialogOpen] = useState(false);
+  const [open, setOpen] = useState(false);
+  // The payment form pulls in the customers/invoices queries. Mount it (and
+  // therefore those queries) only the first time the dialog is opened,
+  // instead of on every app load.
+  const [activated, setActivated] = useState(false);
+
+  useEffect(() => {
+    const handleOpenDialog = () => {
+      setActivated(true);
+      setOpen(true);
+    };
+    window.addEventListener(OPEN_PAYMENT_DIALOG_EVENT, handleOpenDialog);
+    return () => window.removeEventListener(OPEN_PAYMENT_DIALOG_EVENT, handleOpenDialog);
+  }, []);
+
+  if (!activated) return null;
+
+  return <PaymentDialogForm open={open} onOpenChange={setOpen} />;
+}
+
+function PaymentDialogForm({
+  open,
+  onOpenChange,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
   const [formData, setFormData] = useState({
     amount: '',
     discount: '',
@@ -57,13 +83,6 @@ export function GlobalPaymentDialog() {
     { value: "none", label: "No customer (Walk-in)" },
     ...(customers?.map(c => ({ value: c.id, label: c.name })) || [])
   ];
-
-  // Listen for keyboard shortcut event to open dialog
-  useEffect(() => {
-    const handleOpenDialog = () => setDialogOpen(true);
-    window.addEventListener(OPEN_PAYMENT_DIALOG_EVENT, handleOpenDialog);
-    return () => window.removeEventListener(OPEN_PAYMENT_DIALOG_EVENT, handleOpenDialog);
-  }, []);
 
   // Filter unpaid/partial invoices for the selected customer
   const filteredInvoices =
@@ -186,13 +205,13 @@ export function GlobalPaymentDialog() {
     });
     setSelectedInvoiceIds([]);
     setAllocations({});
-    setDialogOpen(false);
+    onOpenChange(false);
   };
 
   return (
-    <Dialog open={dialogOpen} onOpenChange={(open) => {
-      if (!open) resetForm();
-      setDialogOpen(open);
+    <Dialog open={open} onOpenChange={(next) => {
+      if (!next) resetForm();
+      onOpenChange(next);
     }}>
       <DialogContent className="sm:max-w-md max-h-[85vh] overflow-y-auto">
         <DialogHeader>

@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
 import {
@@ -22,8 +21,7 @@ import {
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/hooks/useAuth';
-import { useQuery } from '@tanstack/react-query';
-import { supabase } from '@/integrations/supabase/client';
+import { useUserRole } from '@/hooks/useUserRole';
 import { SubscriptionBox } from '@/components/subscription/SubscriptionBox';
 
 type NavigationItem = {
@@ -33,43 +31,18 @@ type NavigationItem = {
   requiresVendorR?: boolean;
 };
 
-export function Sidebar() {
-  const [collapsed, setCollapsed] = useState(false);
+interface SidebarProps {
+  collapsed: boolean;
+  onToggleCollapse: () => void;
+}
+
+export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
   const location = useLocation();
-  const { user, profile, company, signOut } = useAuth();
+  const { profile, company, signOut } = useAuth();
 
-  // Check if user is super admin
-  const { data: isSuperAdmin = false } = useQuery({
-    queryKey: ['is-super-admin-sidebar', user?.id],
-    queryFn: async () => {
-      if (!user?.id) return false;
-      const { data } = await supabase
-        .from('user_roles')
-        .select('role')
-        .eq('user_id', user.id)
-        .eq('role', 'super_admin')
-        .maybeSingle();
-
-      return !!data;
-    },
-    enabled: !!user?.id,
-  });
-
-  // Check user's role for display
-  const { data: userRole } = useQuery({
-    queryKey: ['user-role-sidebar', user?.id],
-    queryFn: async () => {
-      if (!user?.id) return 'user';
-      const { data } = await supabase
-        .from('user_roles')
-        .select('role')
-        .eq('user_id', user.id)
-        .maybeSingle();
-
-      return data?.role || 'user';
-    },
-    enabled: !!user?.id,
-  });
+  // Shared role query (same cache key as the header / super-admin hook),
+  // so the role is fetched once per session instead of once per component.
+  const { userRole, isSuperAdmin } = useUserRole();
 
   const initials = profile?.name
     ? profile.name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2)
@@ -172,7 +145,7 @@ export function Sidebar() {
         <Button
           variant="ghost"
           size="sm"
-          onClick={() => setCollapsed(!collapsed)}
+          onClick={onToggleCollapse}
           className="w-full justify-center text-sidebar-foreground/60 hover:text-sidebar-foreground hover:bg-sidebar-accent"
         >
           {collapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}

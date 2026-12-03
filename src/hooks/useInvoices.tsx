@@ -57,7 +57,7 @@ export function useInvoices() {
   const { company, user, refreshProfile } = useAuth();
   const queryClient = useQueryClient();
 
-  const { data: invoices = [], isLoading } = useQuery({
+  const { data: invoices = [], isLoading, isError: listError, refetch: refetchList } = useQuery({
     queryKey: ['invoices', company?.id],
     queryFn: async () => {
       if (!company?.id) return [];
@@ -487,6 +487,8 @@ export function useInvoices() {
   return {
     invoices,
     isLoading,
+    listError,
+    refetchList,
     getNextInvoiceNumber,
     createInvoice,
     updateInvoiceStatus,
