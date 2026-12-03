@@ -60,6 +60,12 @@ const base64UrlToBytes = (value: string) => {
   return Uint8Array.from(binary, (char) => char.charCodeAt(0));
 };
 
+const toArrayBuffer = (bytes: Uint8Array): ArrayBuffer => {
+  const buffer = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(buffer).set(bytes);
+  return buffer;
+};
+
 const concatBytes = (...parts: Uint8Array[]) => {
   const totalLength = parts.reduce((sum, part) => sum + part.length, 0);
   const result = new Uint8Array(totalLength);
@@ -81,13 +87,13 @@ const createChallenge = () => {
 
 const sha256 = async (value: Uint8Array | string) => {
   const bytes = typeof value === 'string' ? textEncoder.encode(value) : value;
-  return new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return new Uint8Array(await crypto.subtle.digest('SHA-256', toArrayBuffer(bytes)));
 };
 
 const importHmacKey = async (secret: string) =>
   crypto.subtle.importKey(
     'raw',
-    textEncoder.encode(secret),
+    toArrayBuffer(textEncoder.encode(secret)),
     { name: 'HMAC', hash: 'SHA-256' },
     false,
     ['sign', 'verify']
@@ -97,7 +103,7 @@ const signState = async (payload: StatePayload, secret: string) => {
   const encodedPayload = bytesToBase64Url(textEncoder.encode(JSON.stringify(payload)));
   const key = await importHmacKey(secret);
   const signature = new Uint8Array(
-    await crypto.subtle.sign('HMAC', key, textEncoder.encode(encodedPayload))
+    await crypto.subtle.sign('HMAC', key, toArrayBuffer(textEncoder.encode(encodedPayload)))
   );
   return `${encodedPayload}.${bytesToBase64Url(signature)}`;
 };
@@ -112,8 +118,8 @@ const verifyState = async (token: string, secret: string) => {
   const isValid = await crypto.subtle.verify(
     'HMAC',
     key,
-    base64UrlToBytes(encodedSignature),
-    textEncoder.encode(encodedPayload)
+    toArrayBuffer(base64UrlToBytes(encodedSignature)),
+    toArrayBuffer(textEncoder.encode(encodedPayload))
   );
 
   if (!isValid) {
@@ -182,7 +188,7 @@ const verifySignature = async (publicKeyBytes: Uint8Array, signatureBytes: Uint8
   try {
     const key = await crypto.subtle.importKey(
       'spki',
-      publicKeyBytes,
+      toArrayBuffer(publicKeyBytes),
       { name: 'ECDSA', namedCurve: 'P-256' },
       false,
       ['verify']
@@ -191,8 +197,8 @@ const verifySignature = async (publicKeyBytes: Uint8Array, signatureBytes: Uint8
     const verified = await crypto.subtle.verify(
       { name: 'ECDSA', hash: 'SHA-256' },
       key,
-      rawSig,
-      data
+      toArrayBuffer(rawSig),
+      toArrayBuffer(data)
     );
     if (verified) return true;
   } catch (e) {
@@ -203,7 +209,7 @@ const verifySignature = async (publicKeyBytes: Uint8Array, signatureBytes: Uint8
   try {
     const key = await crypto.subtle.importKey(
       'spki',
-      publicKeyBytes,
+      toArrayBuffer(publicKeyBytes),
       { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
       false,
       ['verify']
@@ -211,8 +217,8 @@ const verifySignature = async (publicKeyBytes: Uint8Array, signatureBytes: Uint8
     const verified = await crypto.subtle.verify(
       { name: 'RSASSA-PKCS1-v1_5' },
       key,
-      signatureBytes,
-      data
+      toArrayBuffer(signatureBytes),
+      toArrayBuffer(data)
     );
     if (verified) return true;
   } catch (e) {

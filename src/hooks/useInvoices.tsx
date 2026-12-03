@@ -1,24 +1,8 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
-import type { Json } from '@/integrations/supabase/types';
 import { useAuth } from './useAuth';
 import { toast } from 'sonner';
 import { sumPaymentCredits } from '@/utils/customerBalance';
-
-/**
- * True when PostgREST could not find the RPC at all (migration not applied
- * yet). In that case callers fall back to the step-by-step flow.
- */
-function isMissingRpcError(error: unknown): boolean {
-  const err = error as { code?: string; message?: string } | null;
-  const code = String(err?.code ?? '');
-  const message = String(err?.message ?? '');
-  return (
-    code === 'PGRST202' ||
-    /could not find the function/i.test(message) ||
-    /schema cache/i.test(message)
-  );
-}
 
 export interface InvoiceItem {
   id?: string;
@@ -109,22 +93,8 @@ export function useInvoices() {
     }) => {
       if (!company?.id || !user?.id) throw new Error('Not authenticated');
 
-      // Preferred path: single atomic Postgres RPC (invoice + items + loose
-      // items + payment + counter in one transaction). Falls back to the
-      // step-by-step flow with rollback when the migration is not applied.
-      const { data: rpcData, error: rpcError } = await supabase.rpc(
-        'create_invoice_with_items',
-        {
-          p_invoice: { ...invoice, company_id: company.id, created_by: user.id },
-          p_items: items as unknown as Json[],
-          p_loose_items: looseItems as unknown as Json[],
-        }
-      );
-
-      if (!rpcError) return rpcData;
-      if (!isMissingRpcError(rpcError)) throw rpcError;
-
-      // ---- Fallback (legacy multi-call flow, now with rollback) ----
+      // The database does not expose an invoice RPC, so use the existing
+      // table flow and roll back partial creates on failure.
       let createdInvoiceId: string | null = null;
 
       try {
@@ -306,24 +276,8 @@ export function useInvoices() {
     }) => {
       if (!company?.id || !user?.id) throw new Error('Not authenticated');
 
-      // Preferred path: single atomic Postgres RPC (header + item replace +
-      // payment sync in one transaction). Previously the items were deleted
-      // before being re-inserted, so any failure in between left an invoice
-      // with no items at all.
-      const { data: rpcData, error: rpcError } = await supabase.rpc(
-        'update_invoice_with_items',
-        {
-          p_invoice_id: id,
-          p_invoice: invoice,
-          p_items: items as unknown as Json[],
-          p_loose_items: looseItems as unknown as Json[],
-        }
-      );
-
-      if (!rpcError) return rpcData;
-      if (!isMissingRpcError(rpcError)) throw rpcError;
-
-      // ---- Fallback (legacy multi-call flow, reordered to be safe) ----
+      // Keep using the supported table flow; it inserts replacement items
+      // before deleting old ones so failures don't empty the invoice.
       const newReceivedAmount = Number(invoice.received_amount) || 0;
 
       // 1. Update invoice header
