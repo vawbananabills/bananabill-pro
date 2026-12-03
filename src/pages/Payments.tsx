@@ -42,6 +42,8 @@ import { Badge } from '@/components/ui/badge';
 import { Plus, Search, Trash2, CreditCard, Banknote, Wallet, Pencil } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { usePayments } from '@/hooks/usePayments';
+import { Pagination, PaginationContent, PaginationItem, PaginationNext, PaginationPrevious } from '@/components/ui/pagination';
+import { usePagination } from '@/hooks/usePagination';
 import { useCustomers } from '@/hooks/useCustomers';
 import { useInvoices } from '@/hooks/useInvoices';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -75,7 +77,7 @@ export default function Payments() {
   const [selectedInvoiceIds, setSelectedInvoiceIds] = useState<string[]>([]);
   const [allocations, setAllocations] = useState<Record<string, number>>({});
 
-  const { payments, isLoading, createPayment, createMultiplePayments, updatePayment, deletePayment } = usePayments();
+  const { payments, isLoading, listError, refetchList, createPayment, createMultiplePayments, updatePayment, deletePayment } = usePayments();
   const { customers } = useCustomers();
   const { invoices } = useInvoices();
 
@@ -262,6 +264,8 @@ export default function Payments() {
 
   const totalPayments = filteredPayments.reduce((sum, p) => sum + (p.amount || 0), 0);
 
+  const pagination = usePagination(filteredPayments, 25);
+
   const getPaymentIcon = (method: string | null) => {
     switch (method) {
       case 'card':
@@ -272,6 +276,19 @@ export default function Payments() {
         return <Banknote className="w-4 h-4" />;
     }
   };
+
+  if (listError) {
+    return (
+      <DashboardLayout title="Payments" subtitle="Track all payment transactions">
+        <Card className="shadow-card">
+          <CardContent className="py-12 text-center space-y-3">
+            <p className="text-muted-foreground">Failed to load payments. Please check your connection.</p>
+            <Button variant="outline" onClick={() => refetchList()}>Retry</Button>
+          </CardContent>
+        </Card>
+      </DashboardLayout>
+    );
+  }
 
   return (
     <DashboardLayout title="Payments" subtitle="Track all payment transactions">
@@ -586,7 +603,7 @@ export default function Payments() {
                     </TableCell>
                   </TableRow>
                 ) : (
-                  filteredPayments.map((payment) => (
+                  pagination.pageItems.map((payment) => (
                     <TableRow key={payment.id}>
                       <TableCell>
                         {format(new Date(payment.payment_date), 'dd MMM yyyy')}
@@ -638,6 +655,37 @@ export default function Payments() {
                 )}
               </TableBody>
             </Table>
+            {pagination.totalPages > 1 && (
+              <div className="mt-4">
+                <Pagination>
+                  <PaginationContent>
+                    <PaginationItem>
+                      <PaginationPrevious
+                        href="#"
+                        onClick={(e) => { e.preventDefault(); pagination.prevPage(); }}
+                        className={pagination.page <= 1 ? 'pointer-events-none opacity-50' : ''}
+                      >
+                        Previous
+                      </PaginationPrevious>
+                    </PaginationItem>
+                    <PaginationItem>
+                      <span className="px-3 py-1 text-sm text-muted-foreground tabular-nums">
+                        Page {pagination.page} of {pagination.totalPages} · {pagination.totalItems} payments
+                      </span>
+                    </PaginationItem>
+                    <PaginationItem>
+                      <PaginationNext
+                        href="#"
+                        onClick={(e) => { e.preventDefault(); pagination.nextPage(); }}
+                        className={pagination.page >= pagination.totalPages ? 'pointer-events-none opacity-50' : ''}
+                      >
+                        Next
+                      </PaginationNext>
+                    </PaginationItem>
+                  </PaginationContent>
+                </Pagination>
+              </div>
+            )}
           </CardContent>
         </Card>
 

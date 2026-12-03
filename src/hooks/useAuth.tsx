@@ -35,8 +35,12 @@ interface AuthContextType {
   profile: Profile | null;
   company: Company | null;
   loading: boolean;
+  /** True while the user arrived via a password-recovery link. */
+  isRecoveryMode: boolean;
   signUp: (email: string, password: string, name: string, companyName: string) => Promise<{ error: Error | null }>;
   signIn: (email: string, password: string) => Promise<{ error: Error | null }>;
+  /** Set a new password (used by the recovery flow). */
+  updatePassword: (newPassword: string) => Promise<{ error: Error | null }>;
   signOut: () => Promise<void>;
   refreshProfile: () => Promise<void>;
 }
@@ -49,6 +53,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [company, setCompany] = useState<Company | null>(null);
   const [loading, setLoading] = useState(true);
+  const [isRecoveryMode, setIsRecoveryMode] = useState(false);
 
   const fetchProfile = async (userId: string) => {
     const { data: existingProfile } = await supabase
@@ -113,7 +118,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       (event, session) => {
         setSession(session);
         setUser(session?.user ?? null);
-        
+
+        if (event === 'PASSWORD_RECOVERY') {
+          setIsRecoveryMode(true);
+        }
+
         if (session?.user) {
           // Defer profile fetch to avoid deadlock
           setTimeout(() => {
@@ -126,6 +135,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setLoading(false);
       }
     );
+
+    // A password-recovery link leaves `type=recovery` in the URL hash;
+    // supabase-js exchanges the token but does not always emit the
+    // PASSWORD_RECOVERY event on initial load, so check the hash too.
+    if (window.location.hash.includes('type=recovery')) {
+      setIsRecoveryMode(true);
+    }
 
     // Check existing session
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -198,12 +214,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return { error };
   };
 
+  const updatePassword = async (newPassword: string) => {
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    if (!error) {
+      // Password changed via the recovery link — leave recovery mode so the
+      // app can continue into the dashboard with the existing session.
+      setIsRecoveryMode(false);
+    }
+    return { error };
+  };
+
   const signOut = async () => {
     await supabase.auth.signOut();
     setUser(null);
     setSession(null);
     setProfile(null);
     setCompany(null);
+    setIsRecoveryMode(false);
   };
 
   return (
@@ -213,8 +240,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       profile,
       company,
       loading,
+      isRecoveryMode,
       signUp,
       signIn,
+      updatePassword,
       signOut,
       refreshProfile,
     }}>

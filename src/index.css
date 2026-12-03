@@ -177,6 +177,10 @@
   .badge-credit {
     @apply bg-primary/10 text-primary;
   }
+
+  .badge-partial {
+    @apply bg-orange-500/10 text-orange-600 dark:text-orange-400;
+  }
 }
 
 @layer utilities {

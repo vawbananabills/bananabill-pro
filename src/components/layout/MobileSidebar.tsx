@@ -23,8 +23,7 @@ import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetTrigger, SheetClose } from '@/components/ui/sheet';
 import { useAuth } from '@/hooks/useAuth';
-import { useQuery } from '@tanstack/react-query';
-import { supabase } from '@/integrations/supabase/client';
+import { useUserRole } from '@/hooks/useUserRole';
 import { useState } from 'react';
 
 type MobileNavItem = {
@@ -52,36 +51,10 @@ const navigation: MobileNavItem[] = [
 export function MobileSidebar() {
   const [open, setOpen] = useState(false);
   const location = useLocation();
-  const { user, profile, company, signOut } = useAuth();
+  const { profile, company, signOut } = useAuth();
 
-  const { data: isSuperAdmin = false } = useQuery({
-    queryKey: ['is-super-admin-mobile', user?.id],
-    queryFn: async () => {
-      if (!user?.id) return false;
-      const { data } = await supabase
-        .from('user_roles')
-        .select('role')
-        .eq('user_id', user.id)
-        .eq('role', 'super_admin')
-        .maybeSingle();
-      return !!data;
-    },
-    enabled: !!user?.id,
-  });
-
-  const { data: userRole } = useQuery({
-    queryKey: ['user-role-mobile', user?.id],
-    queryFn: async () => {
-      if (!user?.id) return 'user';
-      const { data } = await supabase
-        .from('user_roles')
-        .select('role')
-        .eq('user_id', user.id)
-        .maybeSingle();
-      return data?.role || 'user';
-    },
-    enabled: !!user?.id,
-  });
+  // Shared role query (see useUserRole) — no per-component duplicate fetch.
+  const { userRole, isSuperAdmin } = useUserRole();
 
   const initials = profile?.name
     ? profile.name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2)

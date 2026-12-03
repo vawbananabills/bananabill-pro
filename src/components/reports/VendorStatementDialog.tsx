@@ -20,6 +20,7 @@ import { format, startOfMonth, endOfMonth } from 'date-fns';
 import { CalendarIcon, Loader2, Download, Truck, Printer, FileDown, Eye, Save, Trash2, Edit, FolderOpen } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
+import { printHtmlDocument, escapeHtml } from '@/utils/print';
 
 interface VendorStatementDialogProps {
   open: boolean;
@@ -337,7 +338,7 @@ export function VendorStatementDialog({ open, onOpenChange, initialVendorId }: V
       <!DOCTYPE html>
       <html>
       <head>
-        <title>Vendor Statement - ${selectedVendorData?.name || 'Vendor'}</title>
+        <title>Vendor Statement - ${escapeHtml(selectedVendorData?.name || 'Vendor')}</title>
         <style>
           @page { size: A4; margin: 15mm; }
           * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -377,24 +378,24 @@ export function VendorStatementDialog({ open, onOpenChange, initialVendorId }: V
       <body>
         <div class="container">
           <div class="header">
-            <h1>${company?.name || 'Company'}</h1>
-            <p>${company?.address || ''} ${company?.phone ? '| ' + company.phone : ''}</p>
+            <h1>${escapeHtml(company?.name || 'Company')}</h1>
+            <p>${escapeHtml(company?.address || '')} ${company?.phone ? '| ' + escapeHtml(company.phone) : ''}</p>
             <p style="margin-top: 10px; font-size: 14px; font-weight: bold;">VENDOR STATEMENT</p>
           </div>
 
           <div class="info-grid">
             <div class="info-box">
               <h3>Vendor Details</h3>
-              <p><strong>${selectedVendorData?.name || '-'}</strong></p>
-              <p>${selectedVendorData?.phone || ''}</p>
-              <p>${selectedVendorData?.address || ''}</p>
+              <p><strong>${escapeHtml(selectedVendorData?.name || '-')}</strong></p>
+              <p>${escapeHtml(selectedVendorData?.phone || '')}</p>
+              <p>${escapeHtml(selectedVendorData?.address || '')}</p>
             </div>
             <div class="info-box">
               <h3>Statement Period</h3>
               <p><strong>From:</strong> ${format(dateFrom, 'dd MMM yyyy')}</p>
               <p><strong>To:</strong> ${format(dateTo, 'dd MMM yyyy')}</p>
-              ${vehicleNumber ? `<p><strong>Vehicle:</strong> ${vehicleNumber}</p>` : ''}
-              ${loaderName ? `<p><strong>Loader:</strong> ${loaderName}</p>` : ''}
+              ${vehicleNumber ? `<p><strong>Vehicle:</strong> ${escapeHtml(vehicleNumber)}</p>` : ''}
+              ${loaderName ? `<p><strong>Loader:</strong> ${escapeHtml(loaderName)}</p>` : ''}
             </div>
           </div>
 
@@ -449,7 +450,7 @@ export function VendorStatementDialog({ open, onOpenChange, initialVendorId }: V
             <tbody>
               ${aggregatedItems.map((item: any) => `
                 <tr>
-                  <td>${item.name}</td>
+                  <td>${escapeHtml(item.name)}</td>
                   <td class="text-right">${item.quantity}</td>
                   <td class="text-right">${item.grossWeight.toFixed(2)}</td>
                   <td class="text-right">${item.netWeight.toFixed(2)}</td>
@@ -481,7 +482,7 @@ export function VendorStatementDialog({ open, onOpenChange, initialVendorId }: V
             <tbody>
               ${aggregatedLooseItems.map((item: any) => `
                 <tr style="background: #fefce8;">
-                  <td>${item.name}</td>
+                  <td>${escapeHtml(item.name)}</td>
                   <td class="text-right">${item.netWeight.toFixed(2)}</td>
                   <td class="text-right">-</td>
                   <td class="text-right">₹${item.total.toLocaleString()}</td>
@@ -542,30 +543,17 @@ export function VendorStatementDialog({ open, onOpenChange, initialVendorId }: V
     `;
   };
 
-  const handlePrint = () => {
-    const printWindow = window.open('', '_blank');
-    if (printWindow) {
-      printWindow.document.write(generatePrintContent());
-      printWindow.document.close();
-      printWindow.focus();
-      setTimeout(() => {
-        printWindow.print();
-      }, 250);
+  const openPrintWindow = () => {
+    // "Download PDF" opens the same browser print dialog (user picks
+    // "Save as PDF"); printing waits for the document to finish loading.
+    if (!printHtmlDocument(generatePrintContent())) {
+      toast.error('Please allow pop-ups to print');
     }
   };
 
-  const handleDownloadPDF = () => {
-    const printWindow = window.open('', '_blank');
-    if (printWindow) {
-      printWindow.document.write(generatePrintContent());
-      printWindow.document.close();
-      printWindow.focus();
-      setTimeout(() => {
-        printWindow.print();
-        // User can save as PDF from print dialog
-      }, 250);
-    }
-  };
+  const handlePrint = () => openPrintWindow();
+
+  const handleDownloadPDF = () => openPrintWindow();
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

@@ -115,10 +115,11 @@ export default function Dashboard() {
                           className={
                             invoice.status === 'paid' ? 'badge-paid' : 
                             invoice.status === 'pending' ? 'badge-pending' : 
+                            invoice.status === 'partial' ? 'badge-partial' :
                             'badge-credit'
                           }
                         >
-                          {invoice.status}
+                          {invoice.status.charAt(0).toUpperCase() + invoice.status.slice(1)}
                         </Badge>
                       </div>
                     </div>

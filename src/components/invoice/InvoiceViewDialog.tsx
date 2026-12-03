@@ -12,6 +12,8 @@ import { Printer, Download, Edit } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { useNavigate } from 'react-router-dom';
 import QRCode from 'qrcode';
+import { toast } from 'sonner';
+import { printHtmlDocument, escapeHtml } from '@/utils/print';
 
 interface InvoiceViewDialogProps {
   invoice: {
@@ -103,17 +105,11 @@ export function InvoiceViewDialog({ invoice, open, onOpenChange }: InvoiceViewDi
     const printContent = printRef.current;
     if (!printContent) return;
 
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) {
-      alert('Please allow pop-ups to print');
-      return;
-    }
-
-    printWindow.document.write(`
+    const html = `
       <!DOCTYPE html>
       <html>
         <head>
-          <title>Invoice ${invoice?.invoice_number}</title>
+          <title>Invoice ${escapeHtml(invoice?.invoice_number)}</title>
           <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
           <style>
             * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -258,14 +254,11 @@ export function InvoiceViewDialog({ invoice, open, onOpenChange }: InvoiceViewDi
           ${printContent.innerHTML}
         </body>
       </html>
-    `);
-    
-    printWindow.document.close();
-    printWindow.focus();
-    setTimeout(() => {
-      printWindow.print();
-      printWindow.close();
-    }, 250);
+    `;
+
+    if (!printHtmlDocument(html)) {
+      toast.error('Please allow pop-ups to print');
+    }
   };
 
   const handleDownloadPDF = () => {

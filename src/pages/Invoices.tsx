@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -22,7 +22,12 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Search, Filter, Download, Eye, Printer, Plus, Loader2, Edit, Trash } from 'lucide-react';
-import { Link, useNavigate } from 'react-router-dom';
+import { toast } from 'sonner';
+import { Pagination, PaginationContent, PaginationItem, PaginationNext, PaginationPrevious } from '@/components/ui/pagination';
+import { usePagination } from '@/hooks/usePagination';
+import { useDateFormat } from '@/hooks/useDateFormat';
+import { exportToCsv } from '@/utils/exportToCsv';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useInvoices } from '@/hooks/useInvoices';
 import { useInvoiceDetails } from '@/hooks/useInvoiceDetails';
 import { InvoiceViewDialog } from '@/components/invoice/InvoiceViewDialog';
@@ -34,9 +39,17 @@ export default function Invoices() {
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [invoiceToDelete, setInvoiceToDelete] = useState<string | null>(null);
   const { data: invoiceDetails, isLoading: isLoadingDetails } = useInvoiceDetails(selectedInvoiceId);
-  const { invoices, isLoading, deleteInvoice } = useInvoices();
+  const { invoices, isLoading, listError, refetchList, deleteInvoice } = useInvoices();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [searchParams] = useSearchParams();
+  const { formatDate } = useDateFormat();
+
+  // Support deep links like /invoices?q=INV-0001 (used by quick search).
+  useEffect(() => {
+    const q = searchParams.get('q');
+    if (q) setSearch(q);
+  }, [searchParams]);
 
   const filteredInvoices = invoices.filter(inv => {
     const customerName = inv.customers?.name || '';
@@ -45,6 +58,27 @@ export default function Invoices() {
     const matchesStatus = statusFilter === 'all' || inv.status === statusFilter;
     return matchesSearch && matchesStatus;
   });
+
+  const pagination = usePagination(filteredInvoices, 25);
+
+  const handleExport = () => {
+    if (filteredInvoices.length === 0) {
+      toast.error('Nothing to export');
+      return;
+    }
+    exportToCsv(
+      `invoices-${new Date().toISOString().slice(0, 10)}`,
+      filteredInvoices,
+      [
+        { header: 'Invoice #', value: (inv) => inv.invoice_number },
+        { header: 'Date', value: (inv) => inv.date },
+        { header: 'Customer', value: (inv) => inv.customers?.name || '' },
+        { header: 'Total', value: (inv) => Number(inv.total) },
+        { header: 'Status', value: (inv) => inv.status },
+      ],
+    );
+    toast.success(`Exported ${filteredInvoices.length} invoice${filteredInvoices.length === 1 ? '' : 's'}`);
+  };
 
   const formatCurrency = (value: number) => {
     return new Intl.NumberFormat('en-IN', {
@@ -66,6 +100,19 @@ export default function Invoices() {
       setInvoiceToDelete(null);
     }
   };
+
+  if (listError) {
+    return (
+      <DashboardLayout title="Invoices" subtitle="Manage all your sales invoices">
+        <Card className="shadow-card">
+          <CardContent className="py-12 text-center space-y-3">
+            <p className="text-muted-foreground">Failed to load invoices. Please check your connection.</p>
+            <Button variant="outline" onClick={() => refetchList()}>Retry</Button>
+          </CardContent>
+        </Card>
+      </DashboardLayout>
+    );
+  }
 
   if (isLoading) {
     return (
@@ -105,7 +152,7 @@ export default function Invoices() {
                   <SelectItem value="partial">Partial</SelectItem>
                 </SelectContent>
               </Select>
-              <Button variant="outline" className="gap-2" disabled>
+              <Button variant="outline" className="gap-2" onClick={handleExport}>
                 <Download className="w-4 h-4" />
                 Export
               </Button>
@@ -135,6 +182,7 @@ export default function Invoices() {
               )}
             </CardContent>
           ) : (
+            <>
             <div className="overflow-x-auto">
               <table className="w-full">
                 <thead>
@@ -148,7 +196,7 @@ export default function Invoices() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredInvoices.map((invoice) => (
+                  {pagination.pageItems.map((invoice) => (
                     <tr key={invoice.id} className="data-table-row">
                       <td className="invoice-cell font-mono font-medium text-primary">
                         {invoice.invoice_number}
@@ -156,7 +204,7 @@ export default function Invoices() {
                       <td className="invoice-cell font-medium">
                         {invoice.customers?.name || 'Unknown'}
                       </td>
-                      <td className="invoice-cell text-muted-foreground">{invoice.date}</td>
+                      <td className="invoice-cell text-muted-foreground">{formatDate(invoice.date)}</td>
                       <td className="invoice-cell text-right font-mono font-semibold">
                         {formatCurrency(Number(invoice.total))}
                       </td>
@@ -166,10 +214,11 @@ export default function Invoices() {
                           className={
                             invoice.status === 'paid' ? 'badge-paid' : 
                             invoice.status === 'pending' ? 'badge-pending' : 
+                            invoice.status === 'partial' ? 'badge-partial' :
                             'badge-credit'
                           }
                         >
-                          {invoice.status}
+                          {invoice.status.charAt(0).toUpperCase() + invoice.status.slice(1)}
                         </Badge>
                       </td>
                         <td className="invoice-cell">
@@ -235,6 +284,38 @@ export default function Invoices() {
                 </tbody>
               </table>
             </div>
+              {pagination.totalPages > 1 && (
+                <div className="border-t border-border px-3 py-2">
+                  <Pagination>
+                    <PaginationContent>
+                      <PaginationItem>
+                        <PaginationPrevious
+                          href="#"
+                          onClick={(e) => { e.preventDefault(); pagination.prevPage(); }}
+                          className={pagination.page <= 1 ? 'pointer-events-none opacity-50' : ''}
+                        >
+                          Previous
+                        </PaginationPrevious>
+                      </PaginationItem>
+                      <PaginationItem>
+                        <span className="px-3 py-1 text-sm text-muted-foreground tabular-nums">
+                          Page {pagination.page} of {pagination.totalPages} · {pagination.totalItems} invoices
+                        </span>
+                      </PaginationItem>
+                      <PaginationItem>
+                        <PaginationNext
+                          href="#"
+                          onClick={(e) => { e.preventDefault(); pagination.nextPage(); }}
+                          className={pagination.page >= pagination.totalPages ? 'pointer-events-none opacity-50' : ''}
+                        >
+                          Next
+                        </PaginationNext>
+                      </PaginationItem>
+                    </PaginationContent>
+                  </Pagination>
+                </div>
+              )}
+            </>
           )}
         </Card>
 

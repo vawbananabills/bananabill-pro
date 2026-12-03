@@ -20,7 +20,7 @@ export function useCustomers() {
   const { company } = useAuth();
   const queryClient = useQueryClient();
 
-  const { data: customers = [], isLoading } = useQuery({
+  const { data: customers = [], isLoading, isError: listError, refetch: refetchList } = useQuery({
     queryKey: ['customers', company?.id],
     queryFn: async () => {
       if (!company?.id) return [];
@@ -139,6 +139,8 @@ export function useCustomers() {
   return {
     customers,
     isLoading,
+    listError,
+    refetchList,
     addCustomer,
     updateCustomer,
     deleteCustomer,

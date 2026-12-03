@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -30,13 +30,23 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Label } from '@/components/ui/label';
 import { Search, Plus, Phone, Mail, MapPin, MoreVertical, Loader2, Pencil, Trash2 } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
+import { Pagination, PaginationContent, PaginationItem, PaginationNext, PaginationPrevious } from '@/components/ui/pagination';
+import { usePagination } from '@/hooks/usePagination';
 import { useCustomers, Customer } from '@/hooks/useCustomers';
 import { PartyStatementDialog } from '@/components/reports/PartyStatementDialog';
 import { supabase } from '@/integrations/supabase/client';
 
 export default function Customers() {
-  const { customers, isLoading, addCustomer, updateCustomer, deleteCustomer } = useCustomers();
+  const { customers, isLoading, listError, refetchList, addCustomer, updateCustomer, deleteCustomer } = useCustomers();
   const [search, setSearch] = useState('');
+  const [searchParams] = useSearchParams();
+
+  // Support deep links like /customers?q=Ramesh (used by quick search).
+  useEffect(() => {
+    const q = searchParams.get('q');
+    if (q) setSearch(q);
+  }, [searchParams]);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
   const [isStatementOpen, setIsStatementOpen] = useState(false);
@@ -55,6 +65,8 @@ export default function Customers() {
     c.name.toLowerCase().includes(search.toLowerCase()) ||
     (c.phone && c.phone.includes(search))
   );
+
+  const pagination = usePagination(filteredCustomers, 9);
 
   const formatCurrency = (value: number) => {
     return new Intl.NumberFormat('en-IN', {
@@ -137,6 +149,19 @@ export default function Customers() {
     setEditingCustomer(null);
     setNewCustomer({ name: '', phone: '', email: '', address: '', opening_balance: '' });
   };
+
+  if (listError) {
+    return (
+      <DashboardLayout title="Customers" subtitle="Manage your customers">
+        <Card className="shadow-card">
+          <CardContent className="py-12 text-center space-y-3">
+            <p className="text-muted-foreground">Failed to load customers. Please check your connection.</p>
+            <Button variant="outline" onClick={() => refetchList()}>Retry</Button>
+          </CardContent>
+        </Card>
+      </DashboardLayout>
+    );
+  }
 
   if (isLoading) {
     return (
@@ -265,8 +290,9 @@ export default function Customers() {
             </CardContent>
           </Card>
         ) : (
+          <>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {filteredCustomers.map((customer) => (
+            {pagination.pageItems.map((customer) => (
               <Card 
                 key={customer.id} 
                 className="shadow-card hover:shadow-md transition-shadow cursor-pointer"
@@ -346,6 +372,38 @@ export default function Customers() {
               </Card>
             ))}
           </div>
+          {pagination.totalPages > 1 && (
+            <div className="mt-4">
+              <Pagination>
+                <PaginationContent>
+                  <PaginationItem>
+                    <PaginationPrevious
+                      href="#"
+                      onClick={(e) => { e.preventDefault(); pagination.prevPage(); }}
+                      className={pagination.page <= 1 ? 'pointer-events-none opacity-50' : ''}
+                    >
+                      Previous
+                    </PaginationPrevious>
+                  </PaginationItem>
+                  <PaginationItem>
+                    <span className="px-3 py-1 text-sm text-muted-foreground tabular-nums">
+                      Page {pagination.page} of {pagination.totalPages} · {pagination.totalItems} customers
+                    </span>
+                  </PaginationItem>
+                  <PaginationItem>
+                    <PaginationNext
+                      href="#"
+                      onClick={(e) => { e.preventDefault(); pagination.nextPage(); }}
+                      className={pagination.page >= pagination.totalPages ? 'pointer-events-none opacity-50' : ''}
+                    >
+                      Next
+                    </PaginationNext>
+                  </PaginationItem>
+                </PaginationContent>
+              </Pagination>
+            </div>
+          )}
+          </>
         )}
 
         <PartyStatementDialog

@@ -16,6 +16,7 @@ export default function Subscription() {
   const { settings, subscription, daysLeft, isActive, isTrial, isExpired } = useSubscription();
   const { company } = useAuth();
   const [qrOpen, setQrOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
   const upiId = settings?.upi_id || 'kevinjeevus@okaxis';
   const currentPrice = !subscription?.subscription_started_at
@@ -37,8 +38,16 @@ export default function Subscription() {
 
   return (
     <div className="min-h-screen bg-background flex w-full">
-      <Sidebar />
-      <div className="flex-1 md:ml-[260px] flex flex-col">
+      <Sidebar
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
+      />
+      <div
+        className={cn(
+          "flex-1 flex flex-col transition-all duration-300",
+          sidebarCollapsed ? "md:ml-[72px]" : "md:ml-[260px]"
+        )}
+      >
         <Header title="Subscription" subtitle="Manage your subscription plan" />
         <main className="flex-1 p-4 md:p-6 overflow-y-auto">
           <div className="max-w-4xl mx-auto space-y-6">

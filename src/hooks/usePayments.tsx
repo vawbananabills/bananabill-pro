@@ -66,7 +66,7 @@ export function usePayments() {
   const { company, user } = useAuth();
   const queryClient = useQueryClient();
 
-  const { data: payments = [], isLoading } = useQuery({
+  const { data: payments = [], isLoading, isError: listError, refetch: refetchList } = useQuery({
     queryKey: ['payments', company?.id],
     queryFn: async () => {
       if (!company?.id) return [];
@@ -264,6 +264,8 @@ export function usePayments() {
   return {
     payments,
     isLoading,
+    listError,
+    refetchList,
     createPayment,
     createMultiplePayments,
     updatePayment,

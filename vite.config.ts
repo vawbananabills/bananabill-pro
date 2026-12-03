@@ -10,6 +10,13 @@ export default defineConfig(({ mode }) => ({
     host: "::",
     port: 8080,
   },
+  preview: {
+    host: "::",
+    port: 4173,
+    // Allow arbitrary hosts so the built app can be served from sandboxed
+    // preview proxies (vite blocks unknown Host headers by default).
+    allowedHosts: true,
+  },
   plugins: [
     react(),
     mode === "development" && componentTagger(),
@@ -65,6 +72,25 @@ export default defineConfig(({ mode }) => ({
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
+    },
+  },
+  build: {
+    rollupOptions: {
+      output: {
+        // Split the big vendor bundle into cacheable chunks so app-code
+        // changes don't invalidate the (large) library bundles.
+        manualChunks(id) {
+          if (!id.includes("node_modules")) return;
+          if (id.includes("@supabase")) return "supabase";
+          if (id.includes("@tanstack")) return "query";
+          // Everything else (React, radix-ui and its transitive deps, icons,
+          // date-fns, …) stays in one `vendor` chunk: splitting it further
+          // produced circular chunk imports (radix ↔ react ecosystem), which
+          // is a runtime-init hazard. The vendor chunk is stable across app
+          // deploys, so it still caches well on its own.
+          return "vendor";
+        },
+      },
     },
   },
 }));
