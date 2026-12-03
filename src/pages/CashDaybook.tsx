@@ -34,6 +34,7 @@ import { Badge } from '@/components/ui/badge';
 import { Plus, Search, Trash2, Pencil, ArrowUpCircle, ArrowDownCircle, Truck } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useCashDaybook, CashDaybookType } from '@/hooks/useCashDaybook';
+import { parseAmount } from '@/utils/money';
 
 export default function CashDaybook() {
     const [dialogOpen, setDialogOpen] = useState(false);
@@ -61,7 +62,7 @@ export default function CashDaybook() {
             date: formData.date,
             person_name: formData.person_name,
             vehicle_number: formData.vehicle_number || null,
-            amount: parseFloat(formData.amount) || 0,
+            amount: parseAmount(formData.amount),
             type: formData.type,
             payment_mode: formData.payment_mode,
             notes: formData.notes || null,
@@ -207,6 +208,7 @@ export default function CashDaybook() {
                                             id="amount"
                                             type="number"
                                             step="0.01"
+                                            min="0"
                                             value={formData.amount}
                                             onChange={(e) => setFormData({ ...formData, amount: e.target.value })}
                                             placeholder="0.00"

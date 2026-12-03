@@ -32,6 +32,7 @@ import { Label } from '@/components/ui/label';
 import { Search, Plus, Phone, Mail, MapPin, MoreVertical, Truck, Loader2, Pencil, Trash2 } from 'lucide-react';
 import { useVendors, Vendor } from '@/hooks/useVendors';
 import { VendorStatementDialog } from '@/components/reports/VendorStatementDialog';
+import { supabase } from '@/integrations/supabase/client';
 
 export default function Vendors() {
   const { vendors, isLoading, addVendor, updateVendor, deleteVendor } = useVendors();
@@ -41,6 +42,7 @@ export default function Vendors() {
   const [isStatementOpen, setIsStatementOpen] = useState(false);
   const [editingVendor, setEditingVendor] = useState<Vendor | null>(null);
   const [deleteVendorId, setDeleteVendorId] = useState<string | null>(null);
+  const [deleteCounts, setDeleteCounts] = useState<{ purchases: number } | null>(null);
   const [newVendor, setNewVendor] = useState({
     name: '',
     phone: '',
@@ -92,10 +94,25 @@ export default function Vendors() {
     setNewVendor({ name: '', phone: '', email: '', address: '', opening_balance: '' });
   };
 
+  // Opening the delete dialog checks for purchase records first. The FK is
+  // ON DELETE SET NULL, so deleting a vendor with purchases would silently
+  // orphan them and wipe the vendor's payable balance. Deletion is blocked
+  // until those records are handled.
+  const openDeleteDialog = async (id: string) => {
+    setDeleteVendorId(id);
+    setDeleteCounts(null);
+    const { count } = await supabase
+      .from('purchases')
+      .select('id', { count: 'exact', head: true })
+      .eq('vendor_id', id);
+    setDeleteCounts({ purchases: count || 0 });
+  };
+
   const handleDeleteVendor = async () => {
     if (deleteVendorId) {
       await deleteVendor.mutateAsync(deleteVendorId);
       setDeleteVendorId(null);
+      setDeleteCounts(null);
     }
   };
 
@@ -282,7 +299,7 @@ export default function Vendors() {
                         </DropdownMenuItem>
                         <DropdownMenuItem 
                           className="text-destructive focus:text-destructive"
-                          onClick={() => setDeleteVendorId(vendor.id)}
+                          onClick={() => openDeleteDialog(vendor.id)}
                         >
                           <Trash2 className="w-4 h-4 mr-2" />
                           Delete
@@ -338,21 +355,34 @@ export default function Vendors() {
           initialVendorId={selectedVendorId}
         />
 
-        <AlertDialog open={!!deleteVendorId} onOpenChange={() => setDeleteVendorId(null)}>
+        <AlertDialog open={!!deleteVendorId} onOpenChange={() => { setDeleteVendorId(null); setDeleteCounts(null); }}>
           <AlertDialogContent>
             <AlertDialogHeader>
               <AlertDialogTitle>Delete Vendor?</AlertDialogTitle>
-              <AlertDialogDescription>
-                This action cannot be undone. This will permanently delete the vendor and may affect related purchases.
-              </AlertDialogDescription>
+              {deleteCounts === null ? (
+                <AlertDialogDescription>
+                  Checking for related purchase records...
+                </AlertDialogDescription>
+              ) : deleteCounts.purchases > 0 ? (
+                <AlertDialogDescription>
+                  This vendor has <strong>{deleteCounts.purchases} purchase record{deleteCounts.purchases === 1 ? '' : 's'}</strong> on record.
+                  Deleting the vendor would orphan them and wipe the payable balance, so deletion is
+                  blocked. Delete or reassign those records first.
+                </AlertDialogDescription>
+              ) : (
+                <AlertDialogDescription>
+                  This action cannot be undone. This will permanently delete the vendor.
+                </AlertDialogDescription>
+              )}
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction 
+              <AlertDialogAction
                 onClick={handleDeleteVendor}
-                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                disabled={deleteCounts === null || deleteCounts.purchases > 0}
+                className="bg-destructive text-destructive-foreground hover:bg-destructive/90 disabled:opacity-50"
               >
-                Delete
+                {deleteVendor.isPending ? 'Deleting...' : 'Delete'}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>

@@ -44,6 +44,7 @@ export function useDashboardStats() {
         allInvoices,
         allPayments,
         allAdjustments,
+        customerOpenings,
       ] = await Promise.all([
         supabase
           .from('invoices')
@@ -80,14 +81,24 @@ export function useDashboardStats() {
           .from('party_adjustments')
           .select('amount, type')
           .eq('company_id', company.id),
+        supabase
+          .from('customers')
+          .select('opening_balance')
+          .eq('company_id', company.id),
       ]);
 
       const sumTotals = (data: { total: number }[] | null) =>
         (data || []).reduce((sum, inv) => sum + Number(inv.total || 0), 0);
 
       // Calculate pending amount using the shared party-balance formula so it
-      // matches the customer list (payments include their discount/"less amount").
+      // matches the customer list (payments include their discount/"less amount",
+      // and opening balances are part of the party balance).
+      const openingTotal = (customerOpenings.data || []).reduce(
+        (sum, c) => sum + Number(c.opening_balance || 0),
+        0
+      );
       const pendingAmount = computeCustomerBalance({
+        openingBalance: openingTotal,
         invoices: allInvoices.data || [],
         payments: allPayments.data || [],
         adjustments: allAdjustments.data || [],

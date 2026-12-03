@@ -22,6 +22,7 @@ import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 import QRCode from 'qrcode';
 import { SavedWeeklyInvoicesDialog } from './SavedWeeklyInvoicesDialog';
+import { parseAmount, computeInvoiceTotal } from '@/utils/money';
 
 interface WeeklyInvoiceDialogProps {
   open: boolean;
@@ -269,9 +270,10 @@ export function WeeklyInvoiceDialog({ open, onOpenChange }: WeeklyInvoiceDialogP
     enabled: open && !!company?.id && !!selectedCustomer,
   });
 
-  // Calculate final totals
+  // Calculate final totals. computeInvoiceTotal clamps at 0 so a discount
+  // larger than the subtotal can never produce a negative statement total.
   const subtotal = data?.grandTotal || 0;
-  const finalTotal = subtotal - discount + otherCharges;
+  const finalTotal = computeInvoiceTotal(subtotal, discount, otherCharges);
   const previousBalance = data?.previousBalance || 0;
   const previousBalanceValue = showPreviousBalance ? previousBalance : 0;
   const totalPaymentsReceived = data?.totalPayments || 0;
@@ -285,7 +287,7 @@ export function WeeklyInvoiceDialog({ open, onOpenChange }: WeeklyInvoiceDialogP
     const generateQR = async () => {
       if (company?.upi_id && closingBalance > 0) {
         try {
-          const upiString = `upi://pay?pa=${company.upi_id}&pn=${encodeURIComponent(company.name)}&am=${closingBalance}&cu=INR&tn=${encodeURIComponent('Weekly Invoice ' + format(dateFrom, 'dd MMM') + ' - ' + format(dateTo, 'dd MMM'))}`;
+          const upiString = `upi://pay?pa=${company.upi_id}&pn=${encodeURIComponent(company.name)}&am=${closingBalance.toFixed(2)}&cu=INR&tn=${encodeURIComponent('Weekly Invoice ' + format(dateFrom, 'dd MMM') + ' - ' + format(dateTo, 'dd MMM'))}`;
           const url = await QRCode.toDataURL(upiString, {
             width: 120,
             margin: 1,
@@ -1072,7 +1074,7 @@ export function WeeklyInvoiceDialog({ open, onOpenChange }: WeeklyInvoiceDialogP
                     id="weekly-discount"
                     type="number"
                     value={discount || ''}
-                    onChange={(e) => setDiscount(parseFloat(e.target.value) || 0)}
+                    onChange={(e) => setDiscount(parseAmount(e.target.value))}
                     className="font-mono"
                     placeholder="0"
                   />
@@ -1083,7 +1085,7 @@ export function WeeklyInvoiceDialog({ open, onOpenChange }: WeeklyInvoiceDialogP
                     id="weekly-charges"
                     type="number"
                     value={otherCharges || ''}
-                    onChange={(e) => setOtherCharges(parseFloat(e.target.value) || 0)}
+                    onChange={(e) => setOtherCharges(parseAmount(e.target.value))}
                     className="font-mono"
                     placeholder="0"
                   />
@@ -1129,8 +1131,10 @@ export function WeeklyInvoiceDialog({ open, onOpenChange }: WeeklyInvoiceDialogP
                       <Label className="text-sm text-green-800">Amount (₹)</Label>
                       <Input
                         type="number"
+                        step="0.01"
+                        min="0"
                         value={paymentAmount || ''}
-                        onChange={(e) => setPaymentAmount(parseFloat(e.target.value) || 0)}
+                        onChange={(e) => setPaymentAmount(parseAmount(e.target.value))}
                         className="font-mono bg-white"
                         placeholder="0"
                       />

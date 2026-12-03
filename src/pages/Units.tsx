@@ -11,6 +11,16 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Label } from '@/components/ui/label';
 import { Plus, Edit, Trash, Scale, Loader2 } from 'lucide-react';
 import { useUnits, Unit } from '@/hooks/useUnits';
@@ -20,6 +30,7 @@ export default function Units() {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
   const [editingUnit, setEditingUnit] = useState<Unit | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Unit | null>(null);
   const [newUnit, setNewUnit] = useState({
     name: '',
     symbol: '',
@@ -180,7 +191,7 @@ export default function Units() {
                           variant="ghost" 
                           size="icon" 
                           className="h-8 w-8 text-destructive hover:text-destructive"
-                          onClick={() => deleteUnit.mutate(unit.id)}
+                          onClick={() => setDeleteTarget(unit)}
                         >
                           <Trash className="w-4 h-4" />
                         </Button>
@@ -247,6 +258,32 @@ export default function Units() {
             )}
           </DialogContent>
         </Dialog>
+
+        {/* Delete Confirmation */}
+        <AlertDialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Delete Unit?</AlertDialogTitle>
+              <AlertDialogDescription>
+                This will permanently delete &quot;{deleteTarget?.name}&quot;. Products using this
+                unit will keep their name but lose the unit reference.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction
+                onClick={async () => {
+                  if (!deleteTarget) return;
+                  await deleteUnit.mutateAsync(deleteTarget.id);
+                  setDeleteTarget(null);
+                }}
+                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              >
+                {deleteUnit.isPending ? 'Deleting...' : 'Delete'}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </div>
     </DashboardLayout>
   );

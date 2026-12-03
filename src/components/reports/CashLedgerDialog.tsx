@@ -22,7 +22,7 @@ export function CashLedgerDialog({ open, onOpenChange }: CashLedgerDialogProps) 
   const { company } = useAuth();
   const [dateFrom, setDateFrom] = useState<Date>(startOfMonth(new Date()));
   const [dateTo, setDateTo] = useState<Date>(endOfMonth(new Date()));
-  const [paymentType, setPaymentType] = useState<'all' | 'cash' | 'upi' | 'credit'>('all');
+  const [paymentType, setPaymentType] = useState<'all' | 'cash' | 'bank' | 'credit'>('all');
 
   const { data, isLoading } = useQuery({
     queryKey: ['cash-ledger', company?.id, dateFrom, dateTo, paymentType],
@@ -44,35 +44,45 @@ export function CashLedgerDialog({ open, onOpenChange }: CashLedgerDialogProps) 
       const { data: invoices, error } = await query;
       if (error) throw error;
 
-      // Calculate running balance
+      // Calculate running balance.
+      //
+      // received_amount is the derived truth (sum of all payments linked to
+      // the invoice, including their discount/"less amount"), so partial
+      // payments count here — the old binary "paid ? total : 0" showed ₹0
+      // received for partially-paid bills and ignored part-payments entirely.
       let runningBalance = 0;
       const transactions = invoices?.map((inv: any) => {
-        const amount = inv.status === 'paid' ? inv.total : 0;
-        runningBalance += amount;
+        const amount = Number(inv.total || 0);
+        const received = Math.min(Number(inv.received_amount || 0), amount);
+        runningBalance += received;
         return {
           id: inv.id,
           date: inv.date,
           reference: inv.invoice_number,
           party: inv.customers?.name || 'Walk-in',
           paymentType: inv.payment_type,
-          amount: inv.total,
+          amount,
           status: inv.status,
-          received: amount,
+          received,
           runningBalance,
         };
       }) || [];
 
       const totalReceived = transactions.reduce((sum, t) => sum + t.received, 0);
-      const totalPending = transactions.reduce((sum, t) => sum + (t.status !== 'paid' ? t.amount : 0), 0);
+      const totalPending = transactions.reduce(
+        (sum, t) => sum + Math.max(0, t.amount - t.received),
+        0
+      );
 
-      // Group by payment type
+      // Group by payment type. invoices.payment_type is constrained to
+      // cash/bank/credit — the old "upi" bucket could never match anything.
       const byPaymentType = {
-        cash: invoices?.filter((inv: any) => inv.payment_type === 'cash' && inv.status === 'paid')
-          .reduce((sum: number, inv: any) => sum + (inv.total || 0), 0) || 0,
-        upi: invoices?.filter((inv: any) => inv.payment_type === 'upi' && inv.status === 'paid')
-          .reduce((sum: number, inv: any) => sum + (inv.total || 0), 0) || 0,
-        credit: invoices?.filter((inv: any) => inv.payment_type === 'credit' && inv.status === 'paid')
-          .reduce((sum: number, inv: any) => sum + (inv.total || 0), 0) || 0,
+        cash: invoices?.filter((inv: any) => inv.payment_type === 'cash')
+          .reduce((sum: number, inv: any) => sum + Math.min(Number(inv.received_amount || 0), Number(inv.total || 0)), 0) || 0,
+        bank: invoices?.filter((inv: any) => inv.payment_type === 'bank')
+          .reduce((sum: number, inv: any) => sum + Math.min(Number(inv.received_amount || 0), Number(inv.total || 0)), 0) || 0,
+        credit: invoices?.filter((inv: any) => inv.payment_type === 'credit')
+          .reduce((sum: number, inv: any) => sum + Math.min(Number(inv.received_amount || 0), Number(inv.total || 0)), 0) || 0,
       };
 
       return {
@@ -159,8 +169,8 @@ export function CashLedgerDialog({ open, onOpenChange }: CashLedgerDialogProps) 
             <TabsTrigger value="cash" className="gap-2">
               <Banknote className="w-4 h-4" /> Cash
             </TabsTrigger>
-            <TabsTrigger value="upi" className="gap-2">
-              <CreditCard className="w-4 h-4" /> UPI
+            <TabsTrigger value="bank" className="gap-2">
+              <CreditCard className="w-4 h-4" /> Bank
             </TabsTrigger>
             <TabsTrigger value="credit" className="gap-2">
               Credit
@@ -189,9 +199,9 @@ export function CashLedgerDialog({ open, onOpenChange }: CashLedgerDialogProps) 
                 <CardContent className="pt-4">
                   <div className="flex items-center gap-2 text-sm text-muted-foreground">
                     <CreditCard className="w-4 h-4" />
-                    UPI Received
+                    Bank Received
                   </div>
-                  <div className="text-xl font-bold text-primary">₹{(data?.byPaymentType.upi || 0).toLocaleString()}</div>
+                  <div className="text-xl font-bold text-primary">₹{(data?.byPaymentType.bank || 0).toLocaleString()}</div>
                 </CardContent>
               </Card>
               <Card>
@@ -233,7 +243,7 @@ export function CashLedgerDialog({ open, onOpenChange }: CashLedgerDialogProps) 
                         <span className={cn(
                           "px-2 py-1 rounded-full text-xs capitalize",
                           t.paymentType === 'cash' ? 'bg-success/20 text-success' :
-                          t.paymentType === 'upi' ? 'bg-primary/20 text-primary' :
+                          t.paymentType === 'bank' ? 'bg-primary/20 text-primary' :
                           'bg-warning/20 text-warning'
                         )}>
                           {t.paymentType}

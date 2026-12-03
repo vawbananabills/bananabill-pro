@@ -165,11 +165,17 @@ export default function Payments() {
         notes: formData.notes || null,
       }));
 
-      // Unallocated cash and unused less amount go to a separate advance payment
-      if (plan.unallocatedCash > 0 || plan.unusedLess > 0) {
+      // Leftover cash goes to a separate advance payment. The unused part of
+      // a "less amount" is deliberately DROPPED: recording it as a discount
+      // on a zero-amount row would credit the customer money they never
+      // earned (balance math counts amount + discount).
+      if (plan.unusedLess > 0) {
+        toast.info(`₹${plan.unusedLess.toLocaleString()} of the less amount was unused — those bills were already settled`);
+      }
+      if (plan.unallocatedCash > 0) {
         paymentsToCreate.push({
           amount: plan.unallocatedCash,
-          discount: plan.unusedLess,
+          discount: 0,
           payment_date: formData.payment_date,
           payment_method: formData.payment_method,
           customer_id: formData.customer_id || null,
@@ -418,7 +424,7 @@ export default function Payments() {
 
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-2">
-                    <Label htmlFor="amount">Amount Paid *</Label>
+                    <Label htmlFor="amount">Amount Paid</Label>
                     <Input
                       id="amount"
                       type="number"
@@ -431,7 +437,6 @@ export default function Payments() {
                         autoAllocate(parseFloat(val) || 0, parseFloat(formData.discount) || 0, selectedInvoiceIds);
                       }}
                       placeholder="0.00"
-                      required
                       className="font-bold text-primary"
                     />
                   </div>
