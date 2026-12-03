@@ -88,7 +88,10 @@ export default function VendorR() {
               const summary = summaryByVendor[vendor.id] || { totalBilled: 0, totalPaid: 0 };
               const opening = Number(vendor.vendor_r_opening_balance || 0);
               const advance = summary.totalPaid; // total cash already paid to vendor
-              const balanceToPay = opening + summary.totalBilled; // opening + total bill amount
+              // NET position: opening + everything billed − everything paid.
+              // (Previously payments were shown next to a gross "opening +
+              // billed" figure that never went down when the vendor was paid.)
+              const balanceToPay = opening + summary.totalBilled - summary.totalPaid;
 
               return (
                 <Card key={vendor.id} className="shadow-card">
@@ -138,7 +141,9 @@ export default function VendorR() {
                             balanceToPay > 0 ? 'badge-credit' : 'bg-muted text-muted-foreground'
                           }
                         >
-                          Balance to Pay: {formatCurrency(balanceToPay)}
+                          {balanceToPay < 0
+                            ? `Advance: ${formatCurrency(balanceToPay)}`
+                            : `Balance to Pay: ${formatCurrency(balanceToPay)}`}
                         </Badge>
                       </div>
                     </div>
@@ -193,7 +198,7 @@ export default function VendorR() {
                   await updateVendor.mutateAsync({
                     id: editingVendorId,
                     vendor_r_opening_balance: value,
-                  } as any);
+                  });
                   setEditingVendorId(null);
                   setOpeningValue('');
                 }}

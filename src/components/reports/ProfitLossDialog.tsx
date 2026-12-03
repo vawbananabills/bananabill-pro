@@ -30,7 +30,7 @@ export function ProfitLossDialog({ open, onOpenChange }: ProfitLossDialogProps) 
       // Get total sales (revenue)
       const { data: invoices, error: invError } = await supabase
         .from('invoices')
-        .select('total, discount, other_charges')
+        .select('subtotal, total, discount, other_charges')
         .eq('company_id', company.id)
         .gte('date', format(dateFrom, 'yyyy-MM-dd'))
         .lte('date', format(dateTo, 'yyyy-MM-dd'));
@@ -47,16 +47,21 @@ export function ProfitLossDialog({ open, onOpenChange }: ProfitLossDialogProps) 
 
       if (purError) throw purError;
 
+      // Invoice totals are NET of discounts and INCLUSIVE of other charges
+      // (total = subtotal − discount + other_charges), so they must not be
+      // adjusted again below — that double-counted both.
+      const grossRevenue = invoices?.reduce((sum, inv) => sum + (inv.subtotal || 0), 0) || 0;
       const totalRevenue = invoices?.reduce((sum, inv) => sum + (inv.total || 0), 0) || 0;
       const totalDiscounts = invoices?.reduce((sum, inv) => sum + (inv.discount || 0), 0) || 0;
       const totalOtherCharges = invoices?.reduce((sum, inv) => sum + (inv.other_charges || 0), 0) || 0;
       const costOfGoods = purchases?.reduce((sum, pur) => sum + (pur.total || 0), 0) || 0;
-      
+
       const grossProfit = totalRevenue - costOfGoods;
-      const netProfit = grossProfit + totalOtherCharges - totalDiscounts;
+      const netProfit = grossProfit;
       const profitMargin = totalRevenue > 0 ? (netProfit / totalRevenue) * 100 : 0;
 
       return {
+        grossRevenue,
         totalRevenue,
         costOfGoods,
         grossProfit,
@@ -84,12 +89,13 @@ export function ProfitLossDialog({ open, onOpenChange }: ProfitLossDialogProps) 
       `Period: ${format(dateFrom, 'dd MMM yyyy')} - ${format(dateTo, 'dd MMM yyyy')}`,
       '',
       'INCOME',
-      `Total Revenue,₹${data.totalRevenue.toLocaleString()}`,
-      `Other Charges,₹${data.totalOtherCharges.toLocaleString()}`,
+      `Gross Revenue,₹${data.grossRevenue.toLocaleString()}`,
+      `Discounts Given,-₹${data.totalDiscounts.toLocaleString()}`,
+      `Other Charges,+₹${data.totalOtherCharges.toLocaleString()}`,
+      `Net Revenue,₹${data.totalRevenue.toLocaleString()}`,
       '',
       'EXPENSES',
       `Cost of Goods Sold,₹${data.costOfGoods.toLocaleString()}`,
-      `Discounts Given,₹${data.totalDiscounts.toLocaleString()}`,
       '',
       'SUMMARY',
       `Gross Profit,₹${data.grossProfit.toLocaleString()}`,
@@ -198,16 +204,20 @@ export function ProfitLossDialog({ open, onOpenChange }: ProfitLossDialogProps) 
                 </CardHeader>
                 <CardContent className="space-y-3">
                   <div className="flex justify-between">
-                    <span className="text-muted-foreground">Total Revenue</span>
-                    <span className="font-medium">₹{(data?.totalRevenue || 0).toLocaleString()}</span>
+                    <span className="text-muted-foreground">Gross Revenue</span>
+                    <span className="font-medium">₹{(data?.grossRevenue || 0).toLocaleString()}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Discounts Given</span>
+                    <span className="font-medium text-destructive">−₹{(data?.totalDiscounts || 0).toLocaleString()}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-muted-foreground">Other Charges</span>
-                    <span className="font-medium">₹{(data?.totalOtherCharges || 0).toLocaleString()}</span>
+                    <span className="font-medium">+₹{(data?.totalOtherCharges || 0).toLocaleString()}</span>
                   </div>
                   <div className="border-t pt-2 flex justify-between font-semibold">
-                    <span>Total Income</span>
-                    <span className="text-success">₹{((data?.totalRevenue || 0) + (data?.totalOtherCharges || 0)).toLocaleString()}</span>
+                    <span>Net Revenue</span>
+                    <span className="text-success">₹{(data?.totalRevenue || 0).toLocaleString()}</span>
                   </div>
                 </CardContent>
               </Card>
@@ -225,14 +235,13 @@ export function ProfitLossDialog({ open, onOpenChange }: ProfitLossDialogProps) 
                     <span className="text-muted-foreground">Cost of Goods Sold</span>
                     <span className="font-medium">₹{(data?.costOfGoods || 0).toLocaleString()}</span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Discounts Given</span>
-                    <span className="font-medium">₹{(data?.totalDiscounts || 0).toLocaleString()}</span>
-                  </div>
                   <div className="border-t pt-2 flex justify-between font-semibold">
                     <span>Total Expenses</span>
-                    <span className="text-destructive">₹{((data?.costOfGoods || 0) + (data?.totalDiscounts || 0)).toLocaleString()}</span>
+                    <span className="text-destructive">₹{(data?.costOfGoods || 0).toLocaleString()}</span>
                   </div>
+                  <p className="text-xs text-muted-foreground">
+                    Discounts are already netted off revenue — they are not an expense here.
+                  </p>
                 </CardContent>
               </Card>
             </div>

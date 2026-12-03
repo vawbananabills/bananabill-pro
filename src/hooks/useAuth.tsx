@@ -51,12 +51,39 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   const fetchProfile = async (userId: string) => {
-    const { data: profileData } = await supabase
+    const { data: existingProfile } = await supabase
       .from('profiles')
       .select('*')
       .eq('user_id', userId)
       .maybeSingle();
-    
+
+    let profileData = existingProfile;
+
+    // Self-heal: a previous signup may have created the auth user but failed
+    // before the setup RPC finished (network blip, etc.). The name/company
+    // are kept in user_metadata, so complete the setup here on next login
+    // instead of leaving a half-created account stuck forever.
+    if (!profileData) {
+      const { data: { user } } = await supabase.auth.getUser();
+      const meta = user?.user_metadata as { name?: string; company_name?: string } | undefined;
+      if (user && meta?.name && meta?.company_name) {
+        const { error: repairError } = await supabase.rpc('handle_new_user_signup', {
+          p_user_id: user.id,
+          p_name: meta.name,
+          p_email: user.email || '',
+          p_company_name: meta.company_name,
+        });
+        if (!repairError) {
+          const { data: repaired } = await supabase
+            .from('profiles')
+            .select('*')
+            .eq('user_id', userId)
+            .maybeSingle();
+          profileData = repaired;
+        }
+      }
+    }
+
     if (profileData) {
       setProfile(profileData);
       
@@ -115,12 +142,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signUp = async (email: string, password: string, name: string, companyName: string) => {
     try {
-      // 1. Create user
+      // 1. Create user. Name/company go into user_metadata so the account can
+      //    self-heal (fetchProfile completes the setup) if step 2 fails.
       const { data: authData, error: authError } = await supabase.auth.signUp({
         email,
         password,
         options: {
           emailRedirectTo: `${window.location.origin}/dashboard`,
+          data: { name, company_name: companyName },
         },
       });
 
@@ -128,14 +157,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!authData.user) throw new Error('User creation failed');
 
       // 2. Use secure function to create company, profile, role, and units atomically
-      const { error: setupError } = await supabase.rpc('handle_new_user_signup', {
+      const setupArgs = {
         p_user_id: authData.user.id,
         p_name: name,
         p_email: email,
         p_company_name: companyName,
-      });
+      };
+      let { error: setupError } = await supabase.rpc('handle_new_user_signup', setupArgs);
 
-      if (setupError) throw setupError;
+      // Retry once — a transient network failure shouldn't strand the account
+      if (setupError) {
+        await new Promise(resolve => setTimeout(resolve, 800));
+        ({ error: setupError } = await supabase.rpc('handle_new_user_signup', setupArgs));
+      }
+
+      if (setupError) {
+        // The auth user exists but has no company/profile. Sign the session
+        // out so no half-created account is used; signing in again triggers
+        // the self-heal in fetchProfile (user_metadata has everything needed).
+        await supabase.auth.signOut();
+        throw new Error(
+          'Account created, but company setup failed. Please sign in again — setup will complete automatically.'
+        );
+      }
 
       // Refresh profile data
       await fetchProfile(authData.user.id);

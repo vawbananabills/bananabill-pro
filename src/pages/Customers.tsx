@@ -32,6 +32,7 @@ import { Label } from '@/components/ui/label';
 import { Search, Plus, Phone, Mail, MapPin, MoreVertical, Loader2, Pencil, Trash2 } from 'lucide-react';
 import { useCustomers, Customer } from '@/hooks/useCustomers';
 import { PartyStatementDialog } from '@/components/reports/PartyStatementDialog';
+import { supabase } from '@/integrations/supabase/client';
 
 export default function Customers() {
   const { customers, isLoading, addCustomer, updateCustomer, deleteCustomer } = useCustomers();
@@ -41,6 +42,7 @@ export default function Customers() {
   const [isStatementOpen, setIsStatementOpen] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
   const [deleteCustomerId, setDeleteCustomerId] = useState<string | null>(null);
+  const [deleteCounts, setDeleteCounts] = useState<{ invoices: number; payments: number } | null>(null);
   const [newCustomer, setNewCustomer] = useState({
     name: '',
     phone: '',
@@ -92,10 +94,29 @@ export default function Customers() {
     setNewCustomer({ name: '', phone: '', email: '', address: '', opening_balance: '' });
   };
 
+  // Opening the delete dialog checks for related records first. The FKs are
+  // ON DELETE SET NULL, so deleting a customer with invoices/payments would
+  // silently orphan them: the payments would stop counting toward anyone and
+  // the invoices would stay in sales — corrupting every balance. Deletion is
+  // blocked until those records are handled.
+  const openDeleteDialog = async (id: string) => {
+    setDeleteCustomerId(id);
+    setDeleteCounts(null);
+    const [invoicesRes, paymentsRes] = await Promise.all([
+      supabase.from('invoices').select('id', { count: 'exact', head: true }).eq('customer_id', id),
+      supabase.from('payments').select('id', { count: 'exact', head: true }).eq('customer_id', id),
+    ]);
+    setDeleteCounts({
+      invoices: invoicesRes.count || 0,
+      payments: paymentsRes.count || 0,
+    });
+  };
+
   const handleDeleteCustomer = async () => {
     if (deleteCustomerId) {
       await deleteCustomer.mutateAsync(deleteCustomerId);
       setDeleteCustomerId(null);
+      setDeleteCounts(null);
     }
   };
 
@@ -277,7 +298,7 @@ export default function Customers() {
                         </DropdownMenuItem>
                         <DropdownMenuItem 
                           className="text-destructive focus:text-destructive"
-                          onClick={() => setDeleteCustomerId(customer.id)}
+                          onClick={() => openDeleteDialog(customer.id)}
                         >
                           <Trash2 className="w-4 h-4 mr-2" />
                           Delete
@@ -333,21 +354,35 @@ export default function Customers() {
           initialCustomerId={selectedCustomerId}
         />
 
-        <AlertDialog open={!!deleteCustomerId} onOpenChange={() => setDeleteCustomerId(null)}>
+        <AlertDialog open={!!deleteCustomerId} onOpenChange={() => { setDeleteCustomerId(null); setDeleteCounts(null); }}>
           <AlertDialogContent>
             <AlertDialogHeader>
               <AlertDialogTitle>Delete Customer?</AlertDialogTitle>
-              <AlertDialogDescription>
-                This action cannot be undone. This will permanently delete the customer and may affect related invoices and payments.
-              </AlertDialogDescription>
+              {deleteCounts === null ? (
+                <AlertDialogDescription>
+                  Checking for related invoices and payments...
+                </AlertDialogDescription>
+              ) : deleteCounts.invoices + deleteCounts.payments > 0 ? (
+                <AlertDialogDescription>
+                  This customer has <strong>{deleteCounts.invoices} invoice{deleteCounts.invoices === 1 ? '' : 's'}</strong> and{' '}
+                  <strong>{deleteCounts.payments} payment{deleteCounts.payments === 1 ? '' : 's'}</strong> on record.
+                  Deleting the customer would orphan them and corrupt balances, so deletion is blocked.
+                  Delete or reassign those records first.
+                </AlertDialogDescription>
+              ) : (
+                <AlertDialogDescription>
+                  This action cannot be undone. This will permanently delete the customer.
+                </AlertDialogDescription>
+              )}
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction 
+              <AlertDialogAction
                 onClick={handleDeleteCustomer}
-                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                disabled={deleteCounts === null || deleteCounts.invoices + deleteCounts.payments > 0}
+                className="bg-destructive text-destructive-foreground hover:bg-destructive/90 disabled:opacity-50"
               >
-                Delete
+                {deleteCustomer.isPending ? 'Deleting...' : 'Delete'}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>

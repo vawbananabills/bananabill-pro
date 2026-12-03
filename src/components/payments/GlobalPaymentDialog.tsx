@@ -135,11 +135,17 @@ export function GlobalPaymentDialog() {
         notes: formData.notes || null,
       }));
 
-      // Unallocated cash and unused less amount go to an advance payment
-      if (plan.unallocatedCash > 0 || plan.unusedLess > 0) {
+      // Leftover cash goes to a separate advance payment. The unused part of
+      // a "less amount" is deliberately DROPPED: recording it as a discount
+      // on a zero-amount row would credit the customer money they never
+      // earned (balance math counts amount + discount).
+      if (plan.unusedLess > 0) {
+        toast.info(`₹${plan.unusedLess.toLocaleString()} of the less amount was unused — those bills were already settled`);
+      }
+      if (plan.unallocatedCash > 0) {
         paymentsToCreate.push({
           amount: plan.unallocatedCash,
-          discount: plan.unusedLess,
+          discount: 0,
           payment_date: formData.payment_date,
           payment_method: formData.payment_method,
           customer_id: formData.customer_id || null,
@@ -372,7 +378,7 @@ export function GlobalPaymentDialog() {
 
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
-              <Label htmlFor="global-amount">Amount Paid *</Label>
+              <Label htmlFor="global-amount">Amount Paid</Label>
               <Input
                 id="global-amount"
                 type="number"
@@ -389,7 +395,6 @@ export function GlobalPaymentDialog() {
                   );
                 }}
                 placeholder="0.00"
-                required
               />
             </div>
             <div className="space-y-2">

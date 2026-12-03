@@ -70,7 +70,7 @@ export interface InvoiceWithItems extends Invoice {
 }
 
 export function useInvoices() {
-  const { company, user } = useAuth();
+  const { company, user, refreshProfile } = useAuth();
   const queryClient = useQueryClient();
 
   const { data: invoices = [], isLoading } = useQuery({
@@ -224,12 +224,24 @@ export function useInvoices() {
 
       return { id: createdInvoiceId };
     },
-    onSuccess: () => {
+    onSuccess: async () => {
       queryClient.invalidateQueries({ queryKey: ['invoices'] });
       queryClient.invalidateQueries({ queryKey: ['payments'] });
+      // Refresh the company row so next_invoice_number in context matches the
+      // server (the counter advanced when the invoice was created). Without
+      // this, a second invoice in the same session would reuse the number.
+      await refreshProfile();
       toast.success('Invoice created successfully');
     },
     onError: (error) => {
+      // Unique-violation: the number we sent was already taken (stale
+      // counter or concurrent create). Reload the company so the form gets a
+      // fresh number, and let the user save again.
+      if ((error as { code?: string })?.code === '23505') {
+        refreshProfile();
+        toast.error('That invoice number was already used — a fresh number has been loaded, please save again');
+        return;
+      }
       toast.error('Failed to create invoice: ' + error.message);
     },
   });
@@ -480,6 +492,10 @@ export function useInvoices() {
       toast.success('Invoice updated successfully');
     },
     onError: (error) => {
+      if ((error as { code?: string })?.code === '23505') {
+        toast.error('Another invoice already uses that number — pick a different invoice number');
+        return;
+      }
       toast.error('Failed to update invoice: ' + error.message);
     },
   });

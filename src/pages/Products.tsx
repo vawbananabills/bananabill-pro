@@ -12,6 +12,16 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog';
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -51,6 +61,20 @@ export default function Products() {
     name: '',
     default_rate: 0,
   });
+
+  // Delete confirmation (previously deletes fired immediately, silently
+  // orphaning historical invoice lines whose product FK is SET NULL)
+  const [deleteTarget, setDeleteTarget] = useState<{ kind: 'product' | 'loose'; id: string; name: string } | null>(null);
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    if (deleteTarget.kind === 'product') {
+      await deleteProduct.mutateAsync(deleteTarget.id);
+    } else {
+      await deleteLooseProduct.mutateAsync(deleteTarget.id);
+    }
+    setDeleteTarget(null);
+  };
 
   const filteredProducts = products.filter(p =>
     p.name.toLowerCase().includes(search.toLowerCase())
@@ -342,7 +366,7 @@ export default function Products() {
                                 variant="ghost" 
                                 size="icon" 
                                 className="h-8 w-8 text-destructive hover:text-destructive"
-                                onClick={() => deleteProduct.mutate(product.id)}
+                                onClick={() => setDeleteTarget({ kind: 'product', id: product.id, name: product.name })}
                               >
                                 <Trash className="w-4 h-4" />
                               </Button>
@@ -459,7 +483,7 @@ export default function Products() {
                                 variant="ghost" 
                                 size="icon" 
                                 className="h-8 w-8 text-destructive hover:text-destructive"
-                                onClick={() => deleteLooseProduct.mutate(product.id)}
+                                onClick={() => setDeleteTarget({ kind: 'loose', id: product.id, name: product.name })}
                               >
                                 <Trash className="w-4 h-4" />
                               </Button>
@@ -606,6 +630,28 @@ export default function Products() {
             )}
           </DialogContent>
         </Dialog>
+
+        {/* Delete Confirmation (products & loose products) */}
+        <AlertDialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Delete {deleteTarget?.kind === 'loose' ? 'Loose Product' : 'Product'}?</AlertDialogTitle>
+              <AlertDialogDescription>
+                This will permanently delete &quot;{deleteTarget?.name}&quot;. Past invoices keep their
+                amounts but will no longer show this product&apos;s name (its reference is cleared).
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction
+                onClick={confirmDelete}
+                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              >
+                {(deleteProduct.isPending || deleteLooseProduct.isPending) ? 'Deleting...' : 'Delete'}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </div>
     </DashboardLayout>
   );
