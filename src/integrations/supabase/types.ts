@@ -29,6 +29,7 @@ export type Database = {
           updated_at: string | null
           vehicle_number: string | null
         }
+        ComputedFields: never
         Insert: {
           amount?: number
           company_id: string
@@ -93,6 +94,7 @@ export type Database = {
           updated_at: string | null
           upi_id: string | null
         }
+        ComputedFields: never
         Insert: {
           address?: string | null
           bank_details?: string | null
@@ -158,6 +160,7 @@ export type Database = {
           phone: string | null
           updated_at: string | null
         }
+        ComputedFields: never
         Insert: {
           address?: string | null
           balance?: number | null
@@ -207,6 +210,7 @@ export type Database = {
           total: number | null
           vendor_id: string | null
         }
+        ComputedFields: never
         Insert: {
           benches_weight?: number | null
           box_weight?: number | null
@@ -278,6 +282,7 @@ export type Database = {
           total: number | null
           updated_at: string | null
         }
+        ComputedFields: never
         Insert: {
           company_id: string
           created_at?: string | null
@@ -344,6 +349,7 @@ export type Database = {
           vendor_id: string | null
           weight_unit: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           id?: string
@@ -400,6 +406,7 @@ export type Database = {
           id: string
           name: string
         }
+        ComputedFields: never
         Insert: {
           company_id: string
           created_at?: string | null
@@ -423,6 +430,7 @@ export type Database = {
           read_at: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           id?: string
           notification_id: string
@@ -457,6 +465,7 @@ export type Database = {
           title: string
           type: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           created_by?: string | null
@@ -493,6 +502,7 @@ export type Database = {
           notes: string | null
           type: string
         }
+        ComputedFields: never
         Insert: {
           amount?: number
           company_id: string
@@ -546,6 +556,7 @@ export type Database = {
           payment_date: string
           payment_method: string | null
         }
+        ComputedFields: never
         Insert: {
           amount?: number
           company_id: string
@@ -609,6 +620,7 @@ export type Database = {
           unit_id: string | null
           updated_at: string | null
         }
+        ComputedFields: never
         Insert: {
           box_weight?: number | null
           box_weight_unit_id?: string | null
@@ -667,6 +679,7 @@ export type Database = {
           updated_at: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           company_id?: string | null
           created_at?: string | null
@@ -708,6 +721,7 @@ export type Database = {
           total: number | null
           vendor_id: string | null
         }
+        ComputedFields: never
         Insert: {
           company_id: string
           created_at?: string | null
@@ -773,6 +787,7 @@ export type Database = {
           trial_duration_days: number | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           duration_days?: number
@@ -803,6 +818,7 @@ export type Database = {
           symbol: string
           weight_value: number | null
         }
+        ComputedFields: never
         Insert: {
           company_id: string
           created_at?: string | null
@@ -840,6 +856,7 @@ export type Database = {
           public_key: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           credential_id: string
@@ -865,6 +882,7 @@ export type Database = {
           role: Database["public"]["Enums"]["app_role"]
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           id?: string
@@ -891,6 +909,7 @@ export type Database = {
           rate: number | null
           receipt_id: string
         }
+        ComputedFields: never
         Insert: {
           amount?: number | null
           created_at?: string | null
@@ -945,6 +964,7 @@ export type Database = {
           vehicle_number: string | null
           vendor_id: string
         }
+        ComputedFields: never
         Insert: {
           amount_received?: number | null
           commission_percent?: number | null
@@ -1029,6 +1049,7 @@ export type Database = {
           vehicle_number: string | null
           vendor_id: string
         }
+        ComputedFields: never
         Insert: {
           company_id: string
           created_at?: string | null
@@ -1108,6 +1129,7 @@ export type Database = {
           updated_at: string | null
           vendor_r_opening_balance: number | null
         }
+        ComputedFields: never
         Insert: {
           address?: string | null
           balance?: number | null
@@ -1165,6 +1187,7 @@ export type Database = {
           total_payments: number | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           closing_balance?: number | null
           company_id: string
@@ -1227,19 +1250,6 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      create_invoice_with_items: {
-        Args: { p_invoice: Json; p_items?: Json; p_loose_items?: Json }
-        Returns: Json
-      }
-      update_invoice_with_items: {
-        Args: {
-          p_invoice_id: string
-          p_invoice: Json
-          p_items?: Json
-          p_loose_items?: Json
-        }
-        Returns: Json
-      }
       get_user_company_id: { Args: { p_user_id: string }; Returns: string }
       handle_new_user_signup: {
         Args: {
