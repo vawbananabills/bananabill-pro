@@ -1,6 +1,7 @@
 import { Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { InvoiceItemRow } from './InvoiceItemRow';
+import { sumMoney } from '@/utils/money';
 
 interface InvoiceItem {
   id: string;
@@ -49,7 +50,7 @@ export function InvoiceTable({ items, onItemsChange }: InvoiceTableProps) {
     onItemsChange(items.filter(item => item.id !== id));
   };
 
-  const subtotal = items.reduce((sum, item) => sum + item.total, 0);
+  const subtotal = sumMoney(items.map(item => item.total));
 
   return (
     <div className="space-y-4">

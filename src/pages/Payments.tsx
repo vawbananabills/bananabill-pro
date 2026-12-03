@@ -47,6 +47,13 @@ import { useInvoices } from '@/hooks/useInvoices';
 import { Checkbox } from '@/components/ui/checkbox';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { SearchableSelect } from '@/components/ui/searchable-select';
+import { toast } from 'sonner';
+import { parseAmount, round2 } from '@/utils/money';
+import {
+  invoiceOutstandingBalance,
+  planInvoiceSettlement,
+  roundOffLessAmount,
+} from '@/utils/paymentSettlement';
 
 export default function Payments() {
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -86,30 +93,48 @@ export default function Payments() {
 
   const totalAllocatedAmount: number = (Object.values(allocations) as number[]).reduce((sum: number, val: number) => sum + (Number(val) || 0), 0);
 
-  const autoAllocate = (totalAmount: number, discount: number, selectedIds: string[]) => {
+  // Cash is allocated across the selected invoices; the "Less Amount" is
+  // applied on top at submit time (see planInvoiceSettlement).
+  const autoAllocate = (totalAmount: number, _discount: number, selectedIds: string[]) => {
     const newAllocations: Record<string, number> = {};
-    let remaining = totalAmount + discount;
+    let remaining = Math.max(0, parseAmount(totalAmount));
 
     selectedIds.forEach((id) => {
       const inv = filteredInvoices.find((i) => i.id === id);
       if (inv) {
-        const balance = (inv.total || 0) - (inv.received_amount || 0);
+        const balance = invoiceOutstandingBalance(inv);
         const toApply = Math.max(0, Math.min(balance, remaining));
-        newAllocations[id] = parseFloat(toApply.toFixed(2));
-        remaining -= toApply;
+        newAllocations[id] = round2(toApply);
+        remaining = round2(remaining - toApply);
       }
     });
 
     setAllocations(newAllocations);
   };
 
+  // Outstanding balance of the selected invoices after the cash allocations
+  const selectedBalance = round2(
+    selectedInvoiceIds.reduce((sum, id) => {
+      const inv = invoices?.find((i) => i.id === id);
+      if (!inv) return sum;
+      return sum + Math.max(0, invoiceOutstandingBalance(inv) - (allocations[id] || 0));
+    }, 0)
+  );
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
+    const cashAmount = parseAmount(formData.amount);
+    const lessAmount = parseAmount(formData.discount);
+
     if (editingPayment) {
+      if (cashAmount <= 0 && lessAmount <= 0) {
+        toast.error('Enter a payment amount or a less amount');
+        return;
+      }
       const paymentData = {
-        amount: parseFloat(formData.amount) || 0,
-        discount: parseFloat(formData.discount) || 0,
+        amount: cashAmount,
+        discount: lessAmount,
         payment_date: formData.payment_date,
         payment_method: formData.payment_method,
         customer_id: formData.customer_id || null,
@@ -118,25 +143,33 @@ export default function Payments() {
       };
       await updatePayment.mutateAsync({ id: editingPayment, ...paymentData });
     } else if (selectedInvoiceIds.length > 0) {
-      // Multiple Invoices
-      const paymentsToCreate = selectedInvoiceIds.filter(id => (allocations[id] || 0) > 0).map((invId) => ({
-        amount: Number(allocations[invId]) || 0,
-        discount: 0,
+      if (cashAmount <= 0 && lessAmount <= 0) {
+        toast.error('Enter a payment amount or a less amount');
+        return;
+      }
+
+      const plan = planInvoiceSettlement({
+        cashAmount,
+        lessAmount,
+        allocations,
+        invoices: invoices || [],
+      });
+
+      const paymentsToCreate = plan.drafts.map((draft) => ({
+        amount: draft.amount,
+        discount: draft.discount,
         payment_date: formData.payment_date,
         payment_method: formData.payment_method,
         customer_id: formData.customer_id || null,
-        invoice_id: invId,
+        invoice_id: draft.invoice_id,
         notes: formData.notes || null,
       }));
 
-      // If there's extra amount not allocated, add it as a separate payment (advance)
-      const totalAllocated: number = (Object.values(allocations) as number[]).reduce((sum: number, val: number) => sum + (Number(val) || 0), 0);
-      const remainingAmount: number = (Number(parseFloat(formData.amount)) || 0) - totalAllocated;
-
-      if (remainingAmount > 0) {
+      // Unallocated cash and unused less amount go to a separate advance payment
+      if (plan.unallocatedCash > 0 || plan.unusedLess > 0) {
         paymentsToCreate.push({
-          amount: parseFloat(remainingAmount.toFixed(2)),
-          discount: parseFloat(formData.discount) || 0,
+          amount: plan.unallocatedCash,
+          discount: plan.unusedLess,
           payment_date: formData.payment_date,
           payment_method: formData.payment_method,
           customer_id: formData.customer_id || null,
@@ -149,10 +182,14 @@ export default function Payments() {
         await createMultiplePayments.mutateAsync(paymentsToCreate);
       }
     } else {
+      if (cashAmount <= 0 && lessAmount <= 0) {
+        toast.error('Enter a payment amount or a less amount');
+        return;
+      }
       // Single Payment / No Invoice
       const paymentData = {
-        amount: parseFloat(formData.amount) || 0,
-        discount: parseFloat(formData.discount) || 0,
+        amount: cashAmount,
+        discount: lessAmount,
         payment_date: formData.payment_date,
         payment_method: formData.payment_method,
         customer_id: formData.customer_id || null,
@@ -386,6 +423,7 @@ export default function Payments() {
                       id="amount"
                       type="number"
                       step="0.01"
+                      min="0"
                       value={formData.amount}
                       onChange={(e) => {
                         const val = e.target.value;
@@ -398,11 +436,29 @@ export default function Payments() {
                     />
                   </div>
                   <div className="space-y-2">
-                    <Label htmlFor="discount">Discount</Label>
+                    <div className="flex items-center justify-between">
+                      <Label htmlFor="discount">Less Amount (₹)</Label>
+                      {!editingPayment && selectedInvoiceIds.length > 0 && selectedBalance > 0 && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-6 px-2 text-[10px] text-primary"
+                          title={`Round off the selected balance (₹${selectedBalance.toLocaleString()}) to the nearest ₹10`}
+                          onClick={() => {
+                            const less = roundOffLessAmount(selectedBalance);
+                            setFormData({ ...formData, discount: less > 0 ? String(less) : '' });
+                          }}
+                        >
+                          Round Off
+                        </Button>
+                      )}
+                    </div>
                     <Input
                       id="discount"
                       type="number"
                       step="0.01"
+                      min="0"
                       value={formData.discount}
                       onChange={(e) => {
                         const val = e.target.value;
@@ -411,6 +467,11 @@ export default function Payments() {
                       }}
                       placeholder="0.00"
                     />
+                    {!editingPayment && selectedInvoiceIds.length > 0 && (
+                      <p className="text-[10px] text-muted-foreground">
+                        Balance of selected bills: ₹{selectedBalance.toLocaleString()} · Less amount is written off while clearing
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -500,7 +561,7 @@ export default function Payments() {
                   <TableHead>Customer</TableHead>
                   <TableHead>Invoice</TableHead>
                   <TableHead>Method</TableHead>
-                  <TableHead className="text-right">Discount</TableHead>
+                  <TableHead className="text-right">Less Amount</TableHead>
                   <TableHead className="text-right">Amount</TableHead>
                   <TableHead>Notes</TableHead>
                   <TableHead className="w-[50px]"></TableHead>

@@ -1227,6 +1227,19 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      create_invoice_with_items: {
+        Args: { p_invoice: Json; p_items?: Json; p_loose_items?: Json }
+        Returns: Json
+      }
+      update_invoice_with_items: {
+        Args: {
+          p_invoice_id: string
+          p_invoice: Json
+          p_items?: Json
+          p_loose_items?: Json
+        }
+        Returns: Json
+      }
       get_user_company_id: { Args: { p_user_id: string }; Returns: string }
       handle_new_user_signup: {
         Args: {

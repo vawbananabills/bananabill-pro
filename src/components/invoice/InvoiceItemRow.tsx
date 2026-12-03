@@ -26,6 +26,7 @@ import { cn } from '@/lib/utils';
 import { useVendors } from '@/hooks/useVendors';
 import { useProducts } from '@/hooks/useProducts';
 import { useUnits } from '@/hooks/useUnits';
+import { parseAmount, round2 } from '@/utils/money';
 
 interface InvoiceItemRowProps {
   index: number;
@@ -66,14 +67,19 @@ export function InvoiceItemRow({
     if (product && localItem.quantity >= 0) {
       const boxWeightUnit = units.find(u => u.id === product.box_weight_unit_id);
       const weightMultiplier = boxWeightUnit?.weight_value || 1;
-      totalBoxWeight = (product.box_weight || 0) * weightMultiplier * localItem.quantity;
+      totalBoxWeight = round2((product.box_weight || 0) * weightMultiplier * localItem.quantity);
     }
     
-    const netWeight = Math.max(0, localItem.grossWeight - totalBoxWeight - localItem.benchesWeight);
-    const total = netWeight * localItem.rate;
+    // Never allow negative weights, and round to paise so the stored
+    // DECIMAL value never drifts from what is displayed.
+    const grossWeight = Math.max(0, round2(localItem.grossWeight || 0));
+    const benchesWeight = Math.max(0, round2(localItem.benchesWeight || 0));
+    const rate = Math.max(0, round2(localItem.rate || 0));
+    const netWeight = Math.max(0, round2(grossWeight - totalBoxWeight - benchesWeight));
+    const total = round2(netWeight * rate);
     
-    if (netWeight !== localItem.netWeight || total !== localItem.total || totalBoxWeight !== localItem.boxWeight) {
-      const updates = { ...localItem, netWeight, total, boxWeight: totalBoxWeight };
+    if (netWeight !== localItem.netWeight || total !== localItem.total || totalBoxWeight !== localItem.boxWeight || grossWeight !== localItem.grossWeight || benchesWeight !== localItem.benchesWeight || rate !== localItem.rate) {
+      const updates = { ...localItem, netWeight, total, boxWeight: totalBoxWeight, grossWeight, benchesWeight, rate };
       setLocalItem(updates);
       onChange(item.id, updates);
     }
@@ -86,11 +92,11 @@ export function InvoiceItemRow({
     if (field === 'productId') {
       const product = products.find(p => p.id === value);
       if (product) {
-        updates.rate = Number(product.default_rate);
+        updates.rate = parseAmount(product.default_rate);
         // Calculate box weight based on product's fixed box weight and quantity
         const boxWeightUnit = units.find(u => u.id === product.box_weight_unit_id);
         const weightMultiplier = boxWeightUnit?.weight_value || 1;
-        updates.boxWeight = (product.box_weight || 0) * weightMultiplier * (updates.quantity ?? 1);
+        updates.boxWeight = round2((product.box_weight || 0) * weightMultiplier * (updates.quantity ?? 1));
         setLocalItem(updates);
       }
     }
@@ -100,8 +106,8 @@ export function InvoiceItemRow({
       if (product) {
         const boxWeightUnit = units.find(u => u.id === product.box_weight_unit_id);
         const weightMultiplier = boxWeightUnit?.weight_value || 1;
-        const qty = Number(value);
-        updates.boxWeight = (product.box_weight || 0) * weightMultiplier * (isNaN(qty) ? 0 : qty);
+        const qty = Math.max(0, parseAmount(value));
+        updates.boxWeight = round2((product.box_weight || 0) * weightMultiplier * qty);
         setLocalItem(updates);
       }
     }
@@ -231,7 +237,7 @@ export function InvoiceItemRow({
           value={localItem.quantity === 0 ? '0' : (localItem.quantity || '')}
           onChange={(e) => {
             const val = e.target.value;
-            handleChange('quantity', val === '' ? 0 : parseFloat(val) || 0);
+            handleChange('quantity', val === '' ? 0 : parseAmount(val));
           }}
           onKeyDown={handleKeyDown}
           className="h-9 w-16 text-right font-mono"
@@ -243,10 +249,11 @@ export function InvoiceItemRow({
         <Input
           type="number"
           value={localItem.grossWeight || ''}
-          onChange={(e) => handleChange('grossWeight', parseFloat(e.target.value) || 0)}
+          onChange={(e) => handleChange('grossWeight', parseAmount(e.target.value))}
           onKeyDown={handleKeyDown}
           className="h-9 w-24 text-right font-mono"
           placeholder="0"
+          min="0"
         />
       </td>
       <td className="invoice-cell text-right font-mono text-muted-foreground">
@@ -256,10 +263,11 @@ export function InvoiceItemRow({
         <Input
           type="number"
           value={localItem.benchesWeight || ''}
-          onChange={(e) => handleChange('benchesWeight', parseFloat(e.target.value) || 0)}
+          onChange={(e) => handleChange('benchesWeight', parseAmount(e.target.value))}
           onKeyDown={handleKeyDown}
           className="h-9 w-20 text-right font-mono"
           placeholder="0"
+          min="0"
         />
       </td>
       <td className="invoice-cell text-right font-mono font-medium text-foreground">
@@ -269,10 +277,11 @@ export function InvoiceItemRow({
         <Input
           type="number"
           value={localItem.rate || ''}
-          onChange={(e) => handleChange('rate', parseFloat(e.target.value) || 0)}
+          onChange={(e) => handleChange('rate', parseAmount(e.target.value))}
           onKeyDown={handleKeyDown}
           className="h-9 w-20 text-right font-mono"
           placeholder="0"
+          min="0"
         />
       </td>
       <td className="invoice-cell text-right font-mono font-semibold text-foreground">

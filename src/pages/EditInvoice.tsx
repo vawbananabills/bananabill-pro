@@ -23,6 +23,7 @@ import { useInvoices, InvoiceItem, LooseInvoiceItem as DBLooseInvoiceItem } from
 import { useAuth } from '@/hooks/useAuth';
 import { useKeyboardShortcuts, INVOICE_SHORTCUTS } from '@/hooks/useKeyboardShortcuts';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+import { computeInvoiceTotal, parseAmount, sumMoney } from '@/utils/money';
 
 interface LocalInvoiceItem {
   id: string;
@@ -127,10 +128,11 @@ export default function EditInvoice() {
     loadInvoice();
   }, [id]);
 
-  const regularSubtotal = items.reduce((sum, item) => sum + item.total, 0);
-  const looseSubtotal = looseItems.reduce((sum, item) => sum + item.total, 0);
-  const subtotal = regularSubtotal + looseSubtotal;
-  const total = subtotal - discount + otherCharges;
+  const regularSubtotal = sumMoney(items.map(item => item.total));
+  const looseSubtotal = sumMoney(looseItems.map(item => item.total));
+  const subtotal = sumMoney([regularSubtotal, looseSubtotal]);
+  // Never negative: discount is validated against subtotal on save.
+  const total = computeInvoiceTotal(subtotal, discount, otherCharges);
 
   const formatCurrency = (value: number) => {
     return new Intl.NumberFormat('en-IN', {
@@ -161,6 +163,17 @@ export default function EditInvoice() {
 
     if (validItems.length === 0 && validLooseItems.length === 0) {
       toast.error('Please add at least one valid item');
+      return;
+    }
+
+    // Money guards: no negative/oversized inputs can reach the database
+    if (discount > subtotal) {
+      toast.error('Discount cannot be greater than the subtotal');
+      return;
+    }
+
+    if (receivedAmount > total) {
+      toast.error('Received amount cannot be greater than the invoice total');
       return;
     }
 
@@ -384,8 +397,9 @@ export default function EditInvoice() {
                     <Input
                       id="discount"
                       type="number"
+                      min="0"
                       value={discount || ''}
-                      onChange={(e) => setDiscount(parseFloat(e.target.value) || 0)}
+                      onChange={(e) => setDiscount(parseAmount(e.target.value))}
                       className="font-mono"
                       placeholder="0"
                     />
@@ -395,8 +409,9 @@ export default function EditInvoice() {
                     <Input
                       id="charges"
                       type="number"
+                      min="0"
                       value={otherCharges || ''}
-                      onChange={(e) => setOtherCharges(parseFloat(e.target.value) || 0)}
+                      onChange={(e) => setOtherCharges(parseAmount(e.target.value))}
                       className="font-mono"
                       placeholder="0"
                     />
@@ -406,8 +421,9 @@ export default function EditInvoice() {
                     <Input
                       id="received"
                       type="number"
+                      min="0"
                       value={receivedAmount || ''}
-                      onChange={(e) => setReceivedAmount(parseFloat(e.target.value) || 0)}
+                      onChange={(e) => setReceivedAmount(parseAmount(e.target.value))}
                       className="font-mono border-primary/50"
                       placeholder="0"
                     />

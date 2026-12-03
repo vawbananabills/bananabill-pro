@@ -31,6 +31,8 @@ import { supabase } from '@/integrations/supabase/client';
 import { useQuery } from '@tanstack/react-query';
 import { useKeyboardShortcuts, useEnterAsTab, INVOICE_SHORTCUTS } from '@/hooks/useKeyboardShortcuts';
 import { QuickCreateCustomerDialog } from '@/components/customer/QuickCreateCustomerDialog';
+import { computeInvoiceTotal, parseAmount, sumMoney } from '@/utils/money';
+import { computeCustomerBalance } from '@/utils/customerBalance';
 
 interface LocalInvoiceItem {
   id: string;
@@ -81,7 +83,8 @@ export default function NewInvoice() {
   ]);
   const [looseItems, setLooseItems] = useState<LooseInvoiceItem[]>([]);
 
-  // Fetch customer's previous balance
+  // Fetch customer's previous balance (shared party-balance formula, same as
+  // the customer list and the printed invoice)
   const { data: customerBalance = 0 } = useQuery({
     queryKey: ['customer-balance', customerId],
     queryFn: async () => {
@@ -93,8 +96,6 @@ export default function NewInvoice() {
         .select('opening_balance')
         .eq('id', customerId)
         .maybeSingle();
-
-      const openingBalance = Number(customerData?.opening_balance || 0);
 
       // Get all invoices for this customer
       const { data: invoices } = await supabase
@@ -114,21 +115,12 @@ export default function NewInvoice() {
         .select('amount, type')
         .eq('customer_id', customerId);
 
-      // Calculate totals
-      const invoiceTotal = (invoices || []).reduce((sum, inv) =>
-        sum + (Number(inv.total) || 0), 0);
-
-      const paymentTotal = (payments || []).reduce((sum, pay) =>
-        sum + (Number(pay.amount) || 0) + (Number(pay.discount) || 0), 0);
-
-      const adjustmentTotal = (adjustments || []).reduce((sum, adj) => {
-        const amount = Number(adj.amount) || 0;
-        // discount reduces balance, additional increases balance
-        return adj.type === 'discount' ? sum + amount : sum - amount;
-      }, 0);
-
-      // Balance = opening_balance + invoices - payments - adjustments (discounts reduce, additional increases)
-      return openingBalance + invoiceTotal - paymentTotal - adjustmentTotal;
+      return computeCustomerBalance({
+        openingBalance: customerData?.opening_balance,
+        invoices: invoices || [],
+        payments: payments || [],
+        adjustments: adjustments || [],
+      });
     },
     enabled: !!customerId,
   });
@@ -186,10 +178,11 @@ export default function NewInvoice() {
   }, []);
 
 
-  const regularSubtotal = items.reduce((sum, item) => sum + item.total, 0);
-  const looseSubtotal = looseItems.reduce((sum, item) => sum + item.total, 0);
-  const subtotal = regularSubtotal + looseSubtotal;
-  const total = subtotal - discount + otherCharges;
+  const regularSubtotal = sumMoney(items.map(item => item.total));
+  const looseSubtotal = sumMoney(looseItems.map(item => item.total));
+  const subtotal = sumMoney([regularSubtotal, looseSubtotal]);
+  // Never negative: discount is validated against subtotal on save.
+  const total = computeInvoiceTotal(subtotal, discount, otherCharges);
 
   const formatCurrency = (value: number) => {
     return new Intl.NumberFormat('en-IN', {
@@ -210,6 +203,17 @@ export default function NewInvoice() {
 
     if (validItems.length === 0 && validLooseItems.length === 0) {
       toast.error('Please add at least one valid item');
+      return;
+    }
+
+    // Money guards: no negative/oversized inputs can reach the database
+    if (discount > subtotal) {
+      toast.error('Discount cannot be greater than the subtotal');
+      return;
+    }
+
+    if (receivedAmount > total) {
+      toast.error('Received amount cannot be greater than the invoice total');
       return;
     }
 
@@ -431,8 +435,9 @@ export default function NewInvoice() {
                     <Input
                       id="discount"
                       type="number"
+                      min="0"
                       value={discount || ''}
-                      onChange={(e) => setDiscount(parseFloat(e.target.value) || 0)}
+                      onChange={(e) => setDiscount(parseAmount(e.target.value))}
                       className="font-mono"
                       placeholder="0"
                     />
@@ -442,8 +447,9 @@ export default function NewInvoice() {
                     <Input
                       id="charges"
                       type="number"
+                      min="0"
                       value={otherCharges || ''}
-                      onChange={(e) => setOtherCharges(parseFloat(e.target.value) || 0)}
+                      onChange={(e) => setOtherCharges(parseAmount(e.target.value))}
                       className="font-mono"
                       placeholder="0"
                     />
@@ -453,8 +459,9 @@ export default function NewInvoice() {
                     <Input
                       id="received"
                       type="number"
+                      min="0"
                       value={receivedAmount || ''}
-                      onChange={(e) => setReceivedAmount(parseFloat(e.target.value) || 0)}
+                      onChange={(e) => setReceivedAmount(parseAmount(e.target.value))}
                       className="font-mono border-primary/50"
                       placeholder="0"
                     />

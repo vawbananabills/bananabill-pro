@@ -11,6 +11,7 @@ import {
 } from '@/components/ui/select';
 import { useLooseProducts } from '@/hooks/useLooseProducts';
 import { useVendors } from '@/hooks/useVendors';
+import { parseAmount, round2, sumMoney } from '@/utils/money';
 
 export interface LooseInvoiceItem {
   id: string;
@@ -44,12 +45,15 @@ function LooseInvoiceItemRow({
   const [localItem, setLocalItem] = useState(item);
 
   useEffect(() => {
-    // Calculate total when weight or rate changes
-    let weightInKg = localItem.netWeight;
+    // Calculate total when weight or rate changes.
+    // Round to paise (2 decimals) so stored DECIMAL values never drift
+    // from displayed amounts, and clamp negatives to zero.
+    let weightInKg = Math.max(0, localItem.netWeight || 0);
     if (localItem.weightUnit === 'g') {
-      weightInKg = localItem.netWeight / 1000;
+      weightInKg = weightInKg / 1000;
     }
-    const total = weightInKg * localItem.rate;
+    const rate = Math.max(0, localItem.rate || 0);
+    const total = round2(weightInKg * rate);
     
     if (total !== localItem.total) {
       setLocalItem(prev => ({ ...prev, total }));
@@ -67,7 +71,7 @@ function LooseInvoiceItemRow({
         updates = {
           ...updates,
           productName: product.name,
-          rate: product.default_rate,
+          rate: parseAmount(product.default_rate),
         };
       }
     }
@@ -132,7 +136,7 @@ function LooseInvoiceItemRow({
             step="0.01"
             min="0"
             value={localItem.netWeight || ''}
-            onChange={(e) => handleChange('netWeight', parseFloat(e.target.value) || 0)}
+            onChange={(e) => handleChange('netWeight', parseAmount(e.target.value))}
             onKeyDown={handleKeyDown}
             className="w-24 text-right font-mono"
             placeholder="0.00"
@@ -157,7 +161,7 @@ function LooseInvoiceItemRow({
           step="0.01"
           min="0"
           value={localItem.rate || ''}
-          onChange={(e) => handleChange('rate', parseFloat(e.target.value) || 0)}
+          onChange={(e) => handleChange('rate', parseAmount(e.target.value))}
           onKeyDown={handleKeyDown}
           className="w-24 text-right font-mono"
           placeholder="0.00"
@@ -207,7 +211,7 @@ export function LooseInvoiceTable({ items, onItemsChange }: LooseInvoiceTablePro
     onItemsChange(items.filter(item => item.id !== id));
   };
 
-  const subtotal = items.reduce((sum, item) => sum + item.total, 0);
+  const subtotal = sumMoney(items.map(item => item.total));
 
   return (
     <div className="space-y-4">

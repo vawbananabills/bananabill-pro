@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
+import { computeCustomerBalance } from '@/utils/customerBalance';
 
 export interface InvoiceDetails {
   id: string;
@@ -42,10 +43,10 @@ export function useInvoiceDetails(invoiceId: string | null) {
     queryFn: async (): Promise<InvoiceDetails | null> => {
       if (!invoiceId) return null;
 
-      // Fetch invoice with customer
+      // Fetch invoice with customer (opening_balance is part of the party balance)
       const { data: invoice, error: invoiceError } = await supabase
         .from('invoices')
-        .select('*, customers(id, name)')
+        .select('*, customers(id, name, opening_balance)')
         .eq('id', invoiceId)
         .single();
 
@@ -75,14 +76,16 @@ export function useInvoiceDetails(invoiceId: string | null) {
         // Get all invoices BEFORE this invoice's date (or same date but created earlier)
         const { data: previousInvoices } = await supabase
           .from('invoices')
-          .select('total, received_amount, created_at')
+          .select('total, created_at')
           .eq('customer_id', customerId)
           .lt('created_at', invoice.created_at);
 
-        // Get all payments BEFORE this invoice
+        // Get all payments BEFORE this invoice (incl. the auto-created payment
+        // of earlier invoices — that is exactly why gross invoice totals are
+        // used below, to avoid counting the same money twice)
         const { data: previousPayments } = await supabase
           .from('payments')
-          .select('amount, created_at')
+          .select('amount, discount, created_at')
           .eq('customer_id', customerId)
           .lt('created_at', invoice.created_at);
 
@@ -93,19 +96,15 @@ export function useInvoiceDetails(invoiceId: string | null) {
           .eq('customer_id', customerId)
           .lt('created_at', invoice.created_at);
 
-        // Calculate previous balance: invoices (debit) - payments (credit) +/- adjustments
-        const invoiceTotal = (previousInvoices || []).reduce((sum, inv) => 
-          sum + (Number(inv.total) || 0) - (Number(inv.received_amount) || 0), 0);
-        
-        const paymentTotal = (previousPayments || []).reduce((sum, pay) => 
-          sum + (Number(pay.amount) || 0), 0);
-        
-        const adjustmentTotal = (previousAdjustments || []).reduce((sum, adj) => {
-          const amount = Number(adj.amount) || 0;
-          return adj.type === 'debit' ? sum + amount : sum - amount;
-        }, 0);
-
-        previousBalance = invoiceTotal - paymentTotal + adjustmentTotal;
+        // Same formula as the customer list / party statement:
+        // opening_balance + invoices − payments(amount + discount)
+        //           + adjustments (additional → +, discount → −)
+        previousBalance = computeCustomerBalance({
+          openingBalance: invoice.customers?.opening_balance,
+          invoices: previousInvoices || [],
+          payments: previousPayments || [],
+          adjustments: previousAdjustments || [],
+        });
       }
 
       return {
